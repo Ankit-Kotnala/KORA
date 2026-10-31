@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ArrowRight, Heart, Menu, Search, ShoppingBag, UserRound, X } from "lucide-react";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 
+import AuthDialog from "@/components/auth-dialog";
 import { AuthProvider, useAuth } from "@/components/auth-context";
 import { StoreProvider, useStore } from "@/components/store-context";
 
@@ -23,8 +24,46 @@ export default function SiteShell({ children }: { children: ReactNode }) {
 
 function SiteFrame({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const { user, authLoading, openAuthDialog } = useAuth();
+  const { showToast } = useStore();
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const authError = url.searchParams.get("auth_error");
+    if (authError) {
+      url.searchParams.delete("auth_error");
+      window.history.replaceState(window.history.state, "", url);
+      const messages: Record<string, string> = {
+        google_not_configured: "Google sign-in hasn’t been enabled on the server yet.",
+        google_cancelled: "Google sign-in was cancelled. You can try again or use email.",
+        google_state: "That sign-in link expired or could not be verified. Please try again.",
+        google_email_unverified: "Google couldn’t verify that email address. Try another account.",
+        google_failed: "We couldn’t sign you in with Google. Please try again.",
+        auth_not_configured: "Account sign-in is temporarily unavailable.",
+      };
+      openAuthDialog({ message: messages[authError] ?? "Sign-in didn’t finish. Please try again." });
+      return;
+    }
+
+    const authResult = url.searchParams.get("auth");
+    if (authResult === "login") {
+      url.searchParams.delete("auth");
+      window.history.replaceState(window.history.state, "", url);
+      openAuthDialog();
+      return;
+    }
+    if (authResult === "google") {
+      if (authLoading) return;
+      url.searchParams.delete("auth");
+      window.history.replaceState(window.history.state, "", url);
+      if (user) showToast("You’re signed in with Google.");
+      else openAuthDialog({ message: "We couldn’t confirm your Google sign-in. Please try again." });
+    }
+  }, [pathname, authLoading, user, openAuthDialog, showToast]);
+
   return <>
     <SiteHeader />
+    <AuthDialog />
     {children}
     {pathname !== "/login" && <SiteFooter />}
   </>;
@@ -34,7 +73,7 @@ function SiteHeader() {
   const pathname = usePathname();
   const router = useRouter();
   const { cartCount, favorites, setBagOpen } = useStore();
-  const { user } = useAuth();
+  const { user, openAuthDialog, authDialogOpen } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -64,7 +103,7 @@ function SiteHeader() {
           <button className="header-search-submit" type="submit" aria-label="Submit search"><ArrowRight size={13} /></button>
           {search && <button type="button" aria-label="Clear search" onClick={() => setSearch("")}><X size={13} /></button>}
         </form>
-        <Link href="/login" className="header-icon" aria-label={user ? "Your account" : "Sign in to your account"}><UserRound size={17} /></Link>
+        <button type="button" className="header-icon" onClick={() => { setMobileMenuOpen(false); openAuthDialog(); }} aria-label={user ? "Open your account" : "Sign in to your account"} aria-haspopup="dialog" aria-expanded={authDialogOpen}><UserRound size={17} /></button>
         {user && <>
           <Link href="/saved" className="header-icon" aria-label={`Saved items (${favorites.length})`}><Heart size={17} /><span className="header-count">{favorites.length}</span></Link>
           <button type="button" className="header-icon bag-trigger" onClick={() => setBagOpen(true)} aria-label={`Open bag with ${cartCount} items`}><ShoppingBag size={17} /><span className="bag-trigger-count">{cartCount}</span></button>

@@ -9,7 +9,7 @@ import { useStore } from "@/components/store-context";
 import { storeProducts } from "@/lib/store-data";
 
 export default function SavedItemsPage() {
-  const { user, authLoading } = useAuth();
+  const { user, authLoading, openAuthDialog } = useAuth();
   const { favorites } = useStore();
   const products = storeProducts.filter((product) => favorites.includes(product.id));
 
@@ -17,7 +17,7 @@ export default function SavedItemsPage() {
 
   if (!user) return <main className="saved-page section-shell">
     <div className="breadcrumbs"><Link href="/">Home</Link><span>/</span><span>Saved items</span></div>
-    <div className="saved-empty"><Heart size={25} strokeWidth={1.3} /><h2>Sign in to see your saved pairs.</h2><p>Your wishlist is available when you&apos;re signed in.</p><Link href={`/login?next=${encodeURIComponent("/saved")}`} className="button-dark">Sign in <ArrowRight size={15} /></Link></div>
+    <div className="saved-empty"><Heart size={25} strokeWidth={1.3} /><h2>Sign in to see your saved pairs.</h2><p>Your wishlist is available when you&apos;re signed in.</p><button type="button" className="button-dark" onClick={() => openAuthDialog()}>Sign in <ArrowRight size={15} /></button></div>
   </main>;
 
   return <main className="saved-page section-shell">

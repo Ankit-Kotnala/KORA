@@ -1,31 +1,21 @@
 "use client";
 
-import Image from "next/image";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, Eye, EyeOff, LockKeyhole, Mail, UserRound } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail, UserRound, X } from "lucide-react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth-context";
+import { useStore } from "@/components/store-context";
 import { getAuthProviders, getGoogleAuthUrl, logIn, logOut, signUp, type AuthProviders } from "@/lib/api";
 
 type Mode = "login" | "signup";
 
-const authMessages: Record<string, string> = {
-  google_not_configured: "Google sign-in hasn’t been enabled on the server yet.",
-  google_cancelled: "Google sign-in was cancelled. You can try again or use email.",
-  google_state: "That sign-in link expired or could not be verified. Please try again.",
-  google_email_unverified: "Google couldn’t verify that email address. Try another account.",
-  google_failed: "We couldn’t sign you in with Google. Please try again.",
-  auth_not_configured: "Account sign-in is temporarily unavailable.",
-};
-
-export default function LoginPage() {
-  const router = useRouter();
+export default function AuthDialog() {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const { user, setUser, authLoading, authDialogOpen, authDialogMessage, closeAuthDialog, completeSignIn } = useAuth();
+  const { showToast } = useStore();
   const [mode, setMode] = useState<Mode>("login");
   const [providers, setProviders] = useState<AuthProviders>({ google: false });
   const [providerStatus, setProviderStatus] = useState<"loading" | "ready">("loading");
-  const { user, setUser, authLoading } = useAuth();
   const [form, setForm] = useState({ name: "", email: "", password: "" });
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -33,7 +23,28 @@ export default function LoginPage() {
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    if (authDialogOpen) {
+      document.body.classList.add("is-locked");
+      if (!dialog.open) dialog.showModal();
+    } else {
+      document.body.classList.remove("is-locked");
+      if (dialog.open) dialog.close();
+    }
+
+    return () => document.body.classList.remove("is-locked");
+  }, [authDialogOpen]);
+
+  useEffect(() => {
+    if (!authDialogOpen) return;
     let active = true;
+    setError(authDialogMessage);
+    setNotice(null);
+    setMode("login");
+    setProviderStatus("loading");
+
     getAuthProviders().then((result) => {
       if (active) {
         setProviders(result);
@@ -43,25 +54,16 @@ export default function LoginPage() {
       if (active) setProviderStatus("ready");
     });
 
-    const errorCode = new URLSearchParams(window.location.search).get("error");
-    if (errorCode) setError(authMessages[errorCode] ?? "Sign-in didn’t finish. Please try again.");
-
     return () => { active = false; };
-  }, []);
-
-  useEffect(() => {
-    if (!authLoading && user && new URLSearchParams(window.location.search).has("provider")) {
-      setNotice("You’re signed in with Google.");
-    }
-  }, [authLoading, user]);
+  }, [authDialogOpen, authDialogMessage]);
 
   function updateField(field: keyof typeof form, value: string) {
     setForm((current) => ({ ...current, [field]: value }));
   }
 
   function returnPath() {
-    const candidate = new URLSearchParams(window.location.search).get("next");
-    return candidate?.startsWith("/") && !candidate.startsWith("//") ? candidate : "/";
+    if (typeof window === "undefined") return "/";
+    return `${window.location.pathname}${window.location.search}${window.location.hash}`;
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -73,8 +75,8 @@ export default function LoginPage() {
       const signedIn = mode === "signup"
         ? await signUp(form)
         : await logIn({ email: form.email, password: form.password });
-      setUser(signedIn);
-      router.replace(returnPath());
+      completeSignIn(signedIn);
+      showToast(mode === "signup" ? `Welcome, ${signedIn.name}.` : "You’re signed in.");
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : "We couldn’t sign you in. Please try again.");
     } finally {
@@ -95,25 +97,41 @@ export default function LoginPage() {
     }
   }
 
-  return <main className="login-page">
-    <section className="login-story" aria-label="FORM/01 denim studio">
-      <Image src="/form01-campaign.jpg" alt="Everyday denim, worn with ease" fill loading="eager" fetchPriority="high" sizes="(max-width: 760px) 100vw, 50vw" />
-      <div className="login-story-shade" />
-      <Link href="/" className="login-wordmark">FORM/01</Link>
-      <div className="login-story-copy"><span>FORM/01 · DENIM, MADE PERSONAL</span><h1>A fit that<br />feels right.</h1><p>I know how personal a good fit can feel.</p></div>
-      <Link href="/" className="login-back-link"><ArrowLeft size={14} /> Back to the store</Link>
-    </section>
+  return <dialog
+    ref={dialogRef}
+    className="auth-dialog"
+    aria-labelledby="auth-dialog-title"
+    onCancel={(event) => { event.preventDefault(); closeAuthDialog(); }}
+    onClose={closeAuthDialog}
+    onClick={(event) => { if (event.target === event.currentTarget) closeAuthDialog(); }}
+  >
+    <div className="auth-dialog-content">
+      <div className="auth-dialog-topline">
+        <span className="auth-dialog-wordmark">FORM/01</span>
+        <button type="button" className="auth-dialog-close" onClick={closeAuthDialog} aria-label="Close sign-in dialog" autoFocus><X size={18} /></button>
+      </div>
 
-    <section className="login-panel" aria-labelledby="login-heading">
-      {user ? <div className="login-form-wrap signed-in-state"><div className="login-mark-small">FORM/01</div><p className="eyebrow">Your account</p><h2 id="login-heading">You&apos;re signed in.</h2><p className="login-intro">Welcome back, {user.name}. Your account is ready when you are.</p>{notice && <p className="login-notice" role="status">{notice}</p>}<Link href="/" className="button-dark full-width">Continue shopping <ArrowRight size={16} /></Link><button type="button" className="login-signout" onClick={signOut} disabled={loading}>{loading ? "Signing out…" : "Sign out"}</button></div> : authLoading ? <div className="login-form-wrap"><div className="login-mark-small">FORM/01</div><p className="eyebrow">Your account</p><h2 id="login-heading">Checking your account…</h2></div> : <div className="login-form-wrap">
-        <div className="login-mark-small">FORM/01</div>
+      {user ? <section className="auth-dialog-body signed-in-state">
+        <p className="eyebrow">Your account</p>
+        <h2 id="auth-dialog-title">Good to have you here.</h2>
+        <p className="login-intro">Signed in as <strong>{user.email}</strong>. Your saved pairs and bag are ready.</p>
+        {notice && <p className="login-notice" role="status">{notice}</p>}
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <button type="button" className="button-dark full-width" onClick={closeAuthDialog}>Continue shopping <ArrowRight size={16} /></button>
+        <button type="button" className="login-signout" onClick={signOut} disabled={loading}>{loading ? "Signing out…" : "Sign out"}</button>
+      </section> : authLoading ? <section className="auth-dialog-body">
+        <p className="eyebrow">Your account</p>
+        <h2 id="auth-dialog-title">Checking your account…</h2>
+      </section> : <section className="auth-dialog-body">
         <p className="eyebrow">A good fit, made easier.</p>
-        <h2 id="login-heading">{mode === "login" ? "Welcome back." : "Make yourself at home."}</h2>
-        <p className="login-intro">{mode === "login" ? "Sign in to continue to your bag and saved items." : "Create an account to use your bag and save pairs for later."}</p>
+        <h2 id="auth-dialog-title">{mode === "login" ? "Welcome back." : "Make yourself at home."}</h2>
+        <p className="login-intro">{mode === "login" ? "Sign in to keep your bag and saved pairs close." : "Create an account to save your fits and pick up where you left off."}</p>
 
         {notice && <p className="login-notice" role="status">{notice}</p>}
         <div className="social-login-options">
-          {providers.google ? <a href={getGoogleAuthUrl()} className="social-login-button"><GoogleMark /> Continue with Google</a> : <button type="button" className="social-login-button disabled" disabled title="Add Google OAuth credentials to the backend environment to enable this option"><GoogleMark />{providerStatus === "loading" ? "Checking Google sign-in…" : "Continue with Google"}</button>}
+          {providers.google
+            ? <a href={getGoogleAuthUrl(returnPath())} className="social-login-button"><GoogleMark /> Continue with Google</a>
+            : <button type="button" className="social-login-button disabled" disabled title="Add Google OAuth credentials to the backend environment to enable this option"><GoogleMark />{providerStatus === "loading" ? "Checking Google sign-in…" : "Continue with Google"}</button>}
         </div>
         {!providers.google && providerStatus === "ready" && <p className="provider-setup-note">Google sign-in will be available once the store&apos;s OAuth credentials are configured.</p>}
         <div className="login-divider"><span>or use your email</span></div>
@@ -128,9 +146,9 @@ export default function LoginPage() {
 
         <p className="login-switch">{mode === "login" ? "New to FORM/01?" : "Already have an account?"}<button type="button" onClick={() => { setMode(mode === "login" ? "signup" : "login"); setError(null); setNotice(null); }}>{mode === "login" ? "Create an account" : "Sign in"}</button></p>
         <p className="login-terms">By continuing, you agree to our <a href="#terms">Terms</a> and <a href="#privacy">Privacy Policy</a>.</p>
-      </div>}
-    </section>
-  </main>;
+      </section>}
+    </div>
+  </dialog>;
 }
 
 function GoogleMark() {
