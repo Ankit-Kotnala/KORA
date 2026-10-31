@@ -115,8 +115,10 @@ export async function getAuthProviders(): Promise<AuthProviders> {
   return payload.data;
 }
 
-export function getGoogleAuthUrl() {
-  return `${API_BASE_URL}/api/v1/auth/google`;
+export function getGoogleAuthUrl(returnTo = "/") {
+  const url = new URL(`${API_BASE_URL}/api/v1/auth/google`);
+  url.searchParams.set("returnTo", returnTo);
+  return url.toString();
 }
 
 export async function signUp(input: { name: string; email: string; password: string }) {

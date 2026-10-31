@@ -16,7 +16,7 @@ export default function ProductDetails({ product }: { product: StoreProduct }) {
   const [selectedSize, setSelectedSize] = useState("");
   const [sizeGuideOpen, setSizeGuideOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState("Details");
-  const { user, authLoading } = useAuth();
+  const { user, authLoading, openAuthDialog } = useAuth();
   const { addToBag, isFavorite, toggleFavorite, setBagOpen, showToast } = useStore();
   const favorite = isFavorite(product.id);
   const relatedProducts = storeProducts.filter((item) => item.category === product.category && item.id !== product.id).slice(0, 4);
@@ -48,7 +48,14 @@ export default function ProductDetails({ product }: { product: StoreProduct }) {
         <div className="product-size-grid">{product.sizes.map((size) => <button type="button" key={size} className={selectedSize === size ? "selected" : ""} onClick={() => setSelectedSize(size)} aria-pressed={selectedSize === size}>{size}</button>)}</div>
         <p className="size-help">Use the size guide to compare your waist with a pair that already fits you.</p>
 
-        {authLoading ? <button type="button" className="button-dark product-add-button" disabled>Checking account…</button> : user ? <button type="button" className="button-dark product-add-button" onClick={addProduct}>Add to bag <ArrowRight size={17} /></button> : <Link href={`/login?next=${encodeURIComponent(`/product/${product.slug}`)}`} className="button-dark product-add-button">Sign in to add to bag <ArrowRight size={17} /></Link>}
+        {authLoading ? <button type="button" className="button-dark product-add-button" disabled>Checking account…</button> : <button type="button" className="button-dark product-add-button" onClick={() => {
+          if (!selectedSize) {
+            showToast("Choose your size to add this pair.");
+            return;
+          }
+          if (user) addProduct();
+          else openAuthDialog({ onSuccess: addProduct });
+        }}>{user ? "Add to bag" : "Sign in to add to bag"} <ArrowRight size={17} /></button>}
         {user && <button type="button" className={favorite ? "product-save saved" : "product-save"} onClick={() => toggleFavorite(product.id)} aria-pressed={favorite}><Heart size={16} fill={favorite ? "currentColor" : "none"} />{favorite ? "Saved" : "Save for later"}</button>}
 
         <div className="product-accordions">{["Details", "Fit", "Care"].map((label) => <div className="product-accordion" key={label}><button type="button" onClick={() => setDetailsOpen(detailsOpen === label ? "" : label)} aria-expanded={detailsOpen === label}>{label}<ChevronDown size={15} className={detailsOpen === label ? "turned" : ""} /></button>{detailsOpen === label && <p>{label === "Details" ? product.description : label === "Fit" ? `This pair has a ${product.label.toLowerCase()} silhouette. Check the size guide for measurements before choosing.` : "Follow the care instructions on the garment label."}</p>}</div>)}</div>

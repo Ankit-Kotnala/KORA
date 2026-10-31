@@ -38,6 +38,7 @@ const googleProfileSchema = z.object({
 
 const googleStateCookieName = "form_google_state";
 const googleVerifierCookieName = "form_google_verifier";
+const googleReturnToCookieName = "form_google_return_to";
 const googleOAuthCookieMaxAge = 10 * 60;
 
 const sessionMaxAge = env.SESSION_TTL_DAYS * 24 * 60 * 60;
@@ -86,6 +87,7 @@ function oauthCookieOptions() {
 function clearGoogleOAuthCookies(reply: FastifyReply) {
   reply.clearCookie(googleStateCookieName, { path: "/" });
   reply.clearCookie(googleVerifierCookieName, { path: "/" });
+  reply.clearCookie(googleReturnToCookieName, { path: "/" });
 }
 
 function matchesState(expected: string | undefined, received: string | undefined) {
@@ -95,10 +97,21 @@ function matchesState(expected: string | undefined, received: string | undefined
   return expectedBuffer.length === receivedBuffer.length && timingSafeEqual(expectedBuffer, receivedBuffer);
 }
 
-function loginRedirect(error?: string) {
-  const destination = new URL("/login", env.FRONTEND_ORIGIN);
-  if (error) destination.searchParams.set("error", error);
-  else destination.searchParams.set("provider", "google");
+function safeReturnTo(candidate?: string) {
+  if (!candidate || candidate.length > 1800 || !candidate.startsWith("/") || candidate.startsWith("//")) return "/";
+  try {
+    const destination = new URL(candidate, env.FRONTEND_ORIGIN);
+    if (destination.origin !== new URL(env.FRONTEND_ORIGIN).origin) return "/";
+    return `${destination.pathname}${destination.search}${destination.hash}`;
+  } catch {
+    return "/";
+  }
+}
+
+function loginRedirect(error?: string, returnTo = "/") {
+  const destination = new URL(safeReturnTo(returnTo), env.FRONTEND_ORIGIN);
+  if (error) destination.searchParams.set("auth_error", error);
+  else destination.searchParams.set("auth", "google");
   return destination.toString();
 }
 
@@ -137,14 +150,16 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     data: { google: isGoogleOAuthConfigured() },
   }));
 
-  app.get("/auth/google", async (_request, reply) => {
-    if (!isGoogleOAuthConfigured()) return reply.redirect(loginRedirect("google_not_configured"));
+  app.get<{ Querystring: { returnTo?: string } }>("/auth/google", async (request, reply) => {
+    const returnTo = safeReturnTo(request.query.returnTo);
+    if (!isGoogleOAuthConfigured()) return reply.redirect(loginRedirect("google_not_configured", returnTo));
 
     const state = randomBytes(32).toString("base64url");
     const verifier = randomBytes(48).toString("base64url");
     const challenge = createHash("sha256").update(verifier).digest("base64url");
     reply.setCookie(googleStateCookieName, state, oauthCookieOptions());
     reply.setCookie(googleVerifierCookieName, verifier, oauthCookieOptions());
+    reply.setCookie(googleReturnToCookieName, returnTo, oauthCookieOptions());
 
     const authorizationUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
     authorizationUrl.searchParams.set("client_id", env.GOOGLE_CLIENT_ID!);
@@ -161,14 +176,15 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Querystring: { code?: string; state?: string; error?: string } }>("/auth/google/callback", async (request, reply) => {
     const stateCookie = request.cookies[googleStateCookieName];
     const verifier = request.cookies[googleVerifierCookieName];
+    const returnTo = safeReturnTo(request.cookies[googleReturnToCookieName]);
     clearGoogleOAuthCookies(reply);
 
-    if (request.query.error) return reply.redirect(loginRedirect("google_cancelled"));
+    if (request.query.error) return reply.redirect(loginRedirect("google_cancelled", returnTo));
     if (!matchesState(stateCookie, request.query.state) || !verifier || !request.query.code) {
-      return reply.redirect(loginRedirect("google_state"));
+      return reply.redirect(loginRedirect("google_state", returnTo));
     }
-    if (!isGoogleOAuthConfigured()) return reply.redirect(loginRedirect("google_not_configured"));
-    if (!isMongoConfigured()) return reply.redirect(loginRedirect("auth_not_configured"));
+    if (!isGoogleOAuthConfigured()) return reply.redirect(loginRedirect("google_not_configured", returnTo));
+    if (!isMongoConfigured()) return reply.redirect(loginRedirect("auth_not_configured", returnTo));
 
     try {
       const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
@@ -191,7 +207,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
       });
       if (!profileResponse.ok) throw new Error("Google profile lookup failed.");
       const profile = googleProfileSchema.parse(await profileResponse.json());
-      if (!profile.email_verified) return reply.redirect(loginRedirect("google_email_unverified"));
+      if (!profile.email_verified) return reply.redirect(loginRedirect("google_email_unverified", returnTo));
 
       const database = await getMongoDatabase();
       const users = usersCollection(database);
@@ -217,10 +233,10 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
       }
 
       await createSession(user._id, reply);
-      return reply.redirect(loginRedirect());
+      return reply.redirect(loginRedirect(undefined, returnTo));
     } catch (error) {
       app.log.error(error, "Google sign-in failed");
-      return reply.redirect(loginRedirect("google_failed"));
+      return reply.redirect(loginRedirect("google_failed", returnTo));
     }
   });
 

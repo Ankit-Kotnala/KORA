@@ -21,10 +21,10 @@ const jeansSizes = ["28", "30", "32", "34", "36", "38"];
 const trouserSizes = ["28", "30", "32", "34", "36"];
 
 export const categories: { slug: StoreCategorySlug; name: string; description: string; image: string; imageAlt: string }[] = [
-  { slug: "jeans", name: "Jeans", description: "Straight, relaxed and wide fits.", image: "/form01-fit-model.jpg", imageAlt: "Indigo jeans with a relaxed straight leg" },
-  { slug: "trousers", name: "Trousers", description: "Easy shapes for everyday wear.", image: photo("photo-1473966968600-fa801b869a1a", 900), imageAlt: "Everyday trousers in a neutral tone" },
-  { slug: "chinos", name: "Chinos", description: "A clean option beyond denim.", image: photo("photo-1598033129183-c4f50c736f10", 900), imageAlt: "Relaxed chinos" },
-  { slug: "shorts", name: "Shorts", description: "Shorter cuts for warmer days.", image: photo("photo-1591195853828-11db59a44f6b", 900), imageAlt: "Casual shorts styled for everyday wear" },
+  { slug: "jeans", name: "Jeans", description: "Straight, relaxed and wide fits.", image: "/category-jeans.jpg", imageAlt: "Model wearing straight-leg indigo jeans in a warm grey studio" },
+  { slug: "trousers", name: "Trousers", description: "Easy shapes for everyday wear.", image: "/category-trousers.jpg", imageAlt: "Model wearing relaxed charcoal trousers in a warm grey studio" },
+  { slug: "chinos", name: "Chinos", description: "A clean option beyond denim.", image: "/category-chinos.jpg", imageAlt: "Model wearing sand chinos and a pale blue shirt in a warm grey studio" },
+  { slug: "shorts", name: "Shorts", description: "Shorter cuts for warmer days.", image: "/category-shorts.jpg", imageAlt: "Model wearing olive shorts and a cream tee in a warm grey studio" },
 ];
 
 export const storeProducts: StoreProduct[] = [
