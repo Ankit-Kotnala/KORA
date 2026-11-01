@@ -28,6 +28,7 @@ export type CustomOrderQuote = {
   price: number;
   currency: "INR";
   leadTimeBusinessDays: { min: number; max: number };
+  expiresAt: string;
   status: "quote_only";
 };
 
@@ -39,6 +40,18 @@ export type AuthUser = {
 };
 
 export type AuthProviders = { google: boolean };
+
+export type AccountCartLine = {
+  productId: string;
+  size: string;
+  quantity: number;
+  custom?: { fit: "straight" | "relaxed" | "wide"; price: number };
+};
+
+export type AccountStore = {
+  cart: AccountCartLine[];
+  favorites: string[];
+};
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 
@@ -63,12 +76,14 @@ export async function requestCustomOrderQuote(input: {
 }): Promise<CustomOrderQuote> {
   const response = await fetch(`${API_BASE_URL}/api/v1/custom-orders/quote`, {
     method: "POST",
+    credentials: "include",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify(input),
   });
 
   if (!response.ok) {
-    throw new Error(`Quote request failed with ${response.status}`);
+    const payload = await response.json() as { error?: { message?: string } };
+    throw new Error(payload.error?.message ?? "We couldn’t prepare a quote. Please try again.");
   }
 
   const payload = (await response.json()) as { data: CustomOrderQuote };
@@ -141,5 +156,95 @@ export async function logOut() {
   await requestAuth<{ loggedOut: boolean }>("/api/v1/auth/logout", {
     method: "POST",
     body: JSON.stringify({}),
+  });
+}
+
+export async function getAccountStore() {
+  return requestAuth<AccountStore>("/api/v1/store", { method: "GET" });
+}
+
+export async function addAccountCartLine(input: Omit<AccountCartLine, "quantity">) {
+  return requestAuth<{ line: AccountCartLine }>("/api/v1/store/cart", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function adjustAccountCartLine(input: Pick<AccountCartLine, "productId" | "size"> & { delta: -1 | 1; custom?: AccountCartLine["custom"] }) {
+  return requestAuth<{ line: AccountCartLine | null }>("/api/v1/store/cart/adjust", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function setAccountSavedItem(productId: string, saved: boolean) {
+  return requestAuth<{ productId: string; saved: boolean }>(`/api/v1/store/saved/${encodeURIComponent(productId)}`, {
+    method: saved ? "PUT" : "DELETE",
+  });
+}
+
+export async function requestNewsletterSignup(email: string) {
+  return requestAuth<{ received: boolean }>("/api/v1/newsletter/signups", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
+export type CheckoutEstimate = {
+  items: { productId: string; name: string; size: string; quantity: number; unitPricePaise: number }[];
+  subtotalPaise: number;
+  shippingPaise: number;
+  taxPaise: number;
+  taxIncluded: boolean;
+  totalPaise: number;
+  currency: "INR";
+};
+
+export function getCheckoutEstimate(pincode: string) {
+  return requestAuth<CheckoutEstimate>("/api/v1/checkout/estimate", { method: "POST", body: JSON.stringify({ pincode }) });
+}
+
+export type OperationsProduct = {
+  productId: string;
+  name: string;
+  category: "Jeans" | "Trousers" | "Chinos" | "Shorts";
+  description: string;
+  pricePaise: number;
+  variants: { size: string; stock: number }[];
+  supplier: string;
+  qualityStatus: "pending" | "approved" | "rejected";
+  qualityNotes: string;
+};
+
+export type OperationsDiscount = {
+  code: string;
+  percentOff: number;
+  firstOrderOnly: boolean;
+  oncePerCustomer: boolean;
+  maxRedemptions: number | null;
+  startsAt: string | null;
+  endsAt: string | null;
+  enabled: boolean;
+};
+
+export type AdminOverview = {
+  products: OperationsProduct[];
+  discounts: OperationsDiscount[];
+  quotes: { quoteId: string; fit: CustomOrderQuote["fit"]; measurements: CustomOrderQuote["measurements"]; customer: { name: string; email: string } | null; createdAt: string; expiresAt: string; pricePaise: number }[];
+};
+
+export function getAdminOverview() {
+  return requestAuth<AdminOverview>("/api/v1/admin/overview");
+}
+
+export function saveOperationsProduct(product: OperationsProduct) {
+  return requestAuth<{ saved: boolean }>(`/api/v1/admin/products/${encodeURIComponent(product.productId)}`, {
+    method: "PUT", body: JSON.stringify(product),
+  });
+}
+
+export function saveOperationsDiscount(discount: OperationsDiscount) {
+  return requestAuth<{ saved: boolean }>(`/api/v1/admin/discounts/${encodeURIComponent(discount.code)}`, {
+    method: "PUT", body: JSON.stringify(discount),
   });
 }

@@ -4,12 +4,18 @@ import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail, UserRound, X } from "lucide
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth-context";
+import KoraLogo from "@/components/kora-logo";
 import { useStore } from "@/components/store-context";
 import { getAuthProviders, getGoogleAuthUrl, logIn, logOut, signUp, type AuthProviders } from "@/lib/api";
 
 type Mode = "login" | "signup";
 
 export default function AuthDialog() {
+  const { authDialogOpen } = useAuth();
+  return authDialogOpen ? <OpenAuthDialog /> : null;
+}
+
+function OpenAuthDialog() {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const { user, setUser, authLoading, authDialogOpen, authDialogMessage, closeAuthDialog, completeSignIn } = useAuth();
   const { showToast } = useStore();
@@ -19,7 +25,7 @@ export default function AuthDialog() {
   const [form, setForm] = useState({ name: "", email: "", password: "" });
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(authDialogMessage);
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -40,11 +46,6 @@ export default function AuthDialog() {
   useEffect(() => {
     if (!authDialogOpen) return;
     let active = true;
-    setError(authDialogMessage);
-    setNotice(null);
-    setMode("login");
-    setProviderStatus("loading");
-
     getAuthProviders().then((result) => {
       if (active) {
         setProviders(result);
@@ -55,7 +56,7 @@ export default function AuthDialog() {
     });
 
     return () => { active = false; };
-  }, [authDialogOpen, authDialogMessage]);
+  }, [authDialogOpen]);
 
   function updateField(field: keyof typeof form, value: string) {
     setForm((current) => ({ ...current, [field]: value }));
@@ -107,7 +108,7 @@ export default function AuthDialog() {
   >
     <div className="auth-dialog-content">
       <div className="auth-dialog-topline">
-        <span className="auth-dialog-wordmark">FORM/01</span>
+        <KoraLogo className="auth-dialog-wordmark" />
         <button type="button" className="auth-dialog-close" onClick={closeAuthDialog} aria-label="Close sign-in dialog" autoFocus><X size={18} /></button>
       </div>
 
@@ -144,8 +145,7 @@ export default function AuthDialog() {
           <button type="submit" className="button-dark full-width login-submit" disabled={loading}>{loading ? "Please wait…" : mode === "login" ? "Sign in" : "Create account"}<ArrowRight size={16} /></button>
         </form>
 
-        <p className="login-switch">{mode === "login" ? "New to FORM/01?" : "Already have an account?"}<button type="button" onClick={() => { setMode(mode === "login" ? "signup" : "login"); setError(null); setNotice(null); }}>{mode === "login" ? "Create an account" : "Sign in"}</button></p>
-        <p className="login-terms">By continuing, you agree to our <a href="#terms">Terms</a> and <a href="#privacy">Privacy Policy</a>.</p>
+        <p className="login-switch">{mode === "login" ? "New to KORA?" : "Already have an account?"}<button type="button" onClick={() => { setMode(mode === "login" ? "signup" : "login"); setError(null); setNotice(null); }}>{mode === "login" ? "Create an account" : "Sign in"}</button></p>
       </section>}
     </div>
   </dialog>;

@@ -1,12 +1,15 @@
 "use client";
 
 import Image from "next/image";
+import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowRight, Check, Minus, Plus, ShoppingBag, X } from "lucide-react";
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
+import { useAuth } from "@/components/auth-context";
+import { addAccountCartLine, adjustAccountCartLine, getAccountStore, setAccountSavedItem, type AccountCartLine, type AccountStore } from "@/lib/api";
 import { formatPrice } from "@/lib/catalog";
-import type { StoreProduct } from "@/lib/store-data";
+import { storeProducts, type StoreProduct } from "@/lib/store-data";
 
 type CartLine = { product: StoreProduct; size: string; quantity: number };
 type PersistentStore = { cart: CartLine[]; favorites: string[] };
@@ -15,10 +18,13 @@ type StoreContextValue = {
   cartCount: number;
   cartSubtotal: number;
   favorites: string[];
-  addToBag: (product: StoreProduct, size?: string) => void;
-  changeQuantity: (productId: string, size: string, delta: number) => void;
+  storeLoading: boolean;
+  storeError: string | null;
+  retryStore: () => void;
+  addToBag: (product: StoreProduct, size?: string) => Promise<boolean>;
+  changeQuantity: (productId: string, size: string, delta: number) => Promise<void>;
   isFavorite: (productId: string) => boolean;
-  toggleFavorite: (productId: string) => void;
+  toggleFavorite: (productId: string) => Promise<void>;
   bagOpen: boolean;
   setBagOpen: (open: boolean) => void;
   toast: string | null;
@@ -26,51 +32,44 @@ type StoreContextValue = {
 };
 
 const StoreContext = createContext<StoreContextValue | null>(null);
-const CART_STORAGE_KEY = "form01-cart-v1";
-const FAVORITES_STORAGE_KEY = "form01-saved-v1";
 const EMPTY_STORE: PersistentStore = { cart: [], favorites: [] };
-let persistentStore = EMPTY_STORE;
-let persistentStoreReady = false;
-const storeListeners = new Set<() => void>();
 
-function readPersistentStore() {
-  if (persistentStoreReady || typeof window === "undefined") return;
-  persistentStoreReady = true;
-  try {
-    const savedCart = window.localStorage.getItem(CART_STORAGE_KEY);
-    const savedFavorites = window.localStorage.getItem(FAVORITES_STORAGE_KEY);
-    persistentStore = {
-      cart: savedCart ? JSON.parse(savedCart) as CartLine[] : [],
-      favorites: savedFavorites ? JSON.parse(savedFavorites) as string[] : [],
-    };
-  } catch {
-    persistentStore = EMPTY_STORE;
-    try {
-      window.localStorage.removeItem(CART_STORAGE_KEY);
-      window.localStorage.removeItem(FAVORITES_STORAGE_KEY);
-    } catch { /* Storage can be disabled by the browser. */ }
-  }
+function productForAccountLine(line: AccountCartLine): StoreProduct | null {
+  const product = storeProducts.find((item) => item.id === line.productId);
+  if (product) return product;
+  if (!line.custom || !line.productId.startsWith("custom-")) return null;
+
+  const baseProduct = storeProducts.find((item) => item.category === "Jeans" && item.fit === line.custom?.fit);
+  if (!baseProduct) return null;
+  return {
+    ...baseProduct,
+    id: line.productId,
+    slug: "made-to-measure-pair",
+    index: "CUSTOM",
+    name: `${line.custom.fit[0].toUpperCase()}${line.custom.fit.slice(1)} made to measure`,
+    label: "Made to measure",
+    price: line.custom.price,
+    description: "Your selected silhouette, adjusted around the measurements you shared.",
+  };
 }
 
-function subscribeToStore(listener: () => void) {
-  storeListeners.add(listener);
-  readPersistentStore();
-  return () => storeListeners.delete(listener);
+function hydrateAccountStore(accountStore: AccountStore): PersistentStore {
+  return {
+    cart: accountStore.cart.flatMap((line) => {
+      const product = productForAccountLine(line);
+      return product ? [{ product, size: line.size, quantity: line.quantity }] : [];
+    }),
+    favorites: accountStore.favorites.filter((id) => storeProducts.some((product) => product.id === id)),
+  };
 }
 
-function getStoreSnapshot() {
-  readPersistentStore();
-  return persistentStore;
-}
-
-function updatePersistentStore(update: (current: PersistentStore) => PersistentStore) {
-  readPersistentStore();
-  persistentStore = update(persistentStore);
-  try {
-    window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(persistentStore.cart));
-    window.localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(persistentStore.favorites));
-  } catch { /* Keep the in-memory bag usable when storage is unavailable. */ }
-  storeListeners.forEach((listener) => listener());
+function accountLineForProduct(product: StoreProduct, size: string): Omit<AccountCartLine, "quantity"> {
+  const customId = product.id.startsWith("custom-");
+  return {
+    productId: product.id,
+    size,
+    ...(customId ? { custom: { fit: product.fit, price: product.price } } : {}),
+  };
 }
 
 export function useStore() {
@@ -80,10 +79,69 @@ export function useStore() {
 }
 
 export function StoreProvider({ children }: { children: ReactNode }) {
-  const persistent = useSyncExternalStore(subscribeToStore, getStoreSnapshot, () => EMPTY_STORE);
-  const { cart, favorites } = persistent;
+  const { user, authLoading } = useAuth();
+  const [persistent, setPersistent] = useState<PersistentStore>(EMPTY_STORE);
+  const [storeOwner, setStoreOwner] = useState<string | null>(null);
+  const [storeLoading, setStoreLoading] = useState(true);
+  const [storeError, setStoreError] = useState<string | null>(null);
   const [bagOpen, setBagOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const currentUserId = useRef<string | null>(null);
+  const loadedUserId = useRef<string | null>(null);
+  const loadRequest = useRef<{ userId: string; promise: Promise<AccountStore> } | null>(null);
+  const loadGeneration = useRef(0);
+
+  const loadAccountStore = useCallback(async (userId: string) => {
+    if (!authLoading && user?.id === userId) currentUserId.current = userId;
+    if (loadedUserId.current === userId) return true;
+    const generation = loadGeneration.current;
+
+    let request = loadRequest.current;
+    if (!request || request.userId !== userId) {
+      request = { userId, promise: getAccountStore() };
+      loadRequest.current = request;
+    }
+    setStoreLoading(true);
+    setStoreError(null);
+
+    try {
+      const accountStore = await request.promise;
+      if (currentUserId.current !== userId || loadGeneration.current !== generation) return false;
+      if (loadedUserId.current !== userId) {
+        setPersistent(hydrateAccountStore(accountStore));
+        loadedUserId.current = userId;
+        setStoreOwner(userId);
+      }
+      return true;
+    } catch {
+      if (loadRequest.current === request) loadRequest.current = null;
+      if (currentUserId.current === userId && loadGeneration.current === generation) setStoreError("Your bag and saved items couldn’t be loaded. Please try again.");
+      return false;
+    } finally {
+      if (loadRequest.current === request) loadRequest.current = null;
+      if (currentUserId.current === userId && loadGeneration.current === generation) setStoreLoading(false);
+    }
+  }, [authLoading, user?.id]);
+
+  // Clear the previous customer's account data as soon as the session changes.
+  /* eslint-disable react-hooks/set-state-in-effect */
+  useEffect(() => {
+    if (authLoading) return;
+    const userId = user?.id ?? null;
+    loadGeneration.current += 1;
+    loadRequest.current = null;
+    currentUserId.current = userId;
+    loadedUserId.current = null;
+    setStoreOwner(null);
+    setPersistent(EMPTY_STORE);
+    setStoreError(null);
+    if (!userId) {
+      setStoreLoading(false);
+      return;
+    }
+    void loadAccountStore(userId);
+  }, [user?.id, authLoading, loadAccountStore]);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   useEffect(() => {
     if (!toast) return;
@@ -91,35 +149,71 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return () => window.clearTimeout(timeout);
   }, [toast]);
 
+  const accountStore = user && storeOwner === user.id ? persistent : EMPTY_STORE;
+  const { cart, favorites } = accountStore;
   const cartCount = useMemo(() => cart.reduce((total, line) => total + line.quantity, 0), [cart]);
   const cartSubtotal = useMemo(() => cart.reduce((total, line) => total + line.product.price * line.quantity, 0), [cart]);
 
-  function addToBag(product: StoreProduct, size = "32") {
-    updatePersistentStore((store) => {
-      const current = store.cart;
-      const existing = current.find((line) => line.product.id === product.id && line.size === size);
-      const cart = existing
-        ? current.map((line) => line.product.id === product.id && line.size === size ? { ...line, quantity: line.quantity + 1 } : line)
-        : [...current, { product, size, quantity: 1 }];
-      return { ...store, cart };
-    });
-    setToast(`${product.name} added to your bag.`);
+  async function addToBag(product: StoreProduct, size = "32") {
+    if (!user) {
+      setToast("Sign in to keep this pair in your bag.");
+      return false;
+    }
+    if (!(await loadAccountStore(user.id))) return false;
+
+    try {
+      const result = await addAccountCartLine(accountLineForProduct(product, size));
+      if (currentUserId.current !== user.id) return false;
+      const updatedProduct = productForAccountLine(result.line);
+      if (!updatedProduct) throw new Error("This product is no longer available.");
+      setPersistent((current) => ({
+        ...current,
+        cart: [
+          ...current.cart.filter((line) => line.product.id !== result.line.productId || line.size !== result.line.size),
+          { product: updatedProduct, size: result.line.size, quantity: result.line.quantity },
+        ],
+      }));
+      setToast(`${product.name} added to your bag.`);
+      return true;
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "We couldn’t update your bag. Please try again.");
+      return false;
+    }
   }
 
-  function changeQuantity(productId: string, size: string, delta: number) {
-    updatePersistentStore((store) => ({
-      ...store,
-      cart: store.cart
-        .map((line) => line.product.id === productId && line.size === size ? { ...line, quantity: line.quantity + delta } : line)
-        .filter((line) => line.quantity > 0),
-    }));
+  async function changeQuantity(productId: string, size: string, delta: number) {
+    if (!user || (delta !== -1 && delta !== 1) || !(await loadAccountStore(user.id))) return;
+    try {
+      const line = cart.find((item) => item.product.id === productId && item.size === size);
+      const productLine = line ? accountLineForProduct(line.product, size) : { productId, size };
+      const result = await adjustAccountCartLine({ ...productLine, delta });
+      if (currentUserId.current !== user.id) return;
+      setPersistent((current) => ({
+        ...current,
+        cart: result.line
+          ? current.cart.map((line) => line.product.id === productId && line.size === size ? { ...line, quantity: result.line!.quantity } : line)
+          : current.cart.filter((line) => line.product.id !== productId || line.size !== size),
+      }));
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "We couldn’t update your bag. Please try again.");
+    }
   }
 
-  function toggleFavorite(productId: string) {
-    updatePersistentStore((store) => ({
-      ...store,
-      favorites: store.favorites.includes(productId) ? store.favorites.filter((id) => id !== productId) : [...store.favorites, productId],
-    }));
+  async function toggleFavorite(productId: string) {
+    if (!user || !(await loadAccountStore(user.id))) return;
+    const saved = !favorites.includes(productId);
+    try {
+      await setAccountSavedItem(productId, saved);
+      if (currentUserId.current !== user.id) return;
+      setPersistent((current) => ({
+        ...current,
+        favorites: saved
+          ? current.favorites.includes(productId) ? current.favorites : [...current.favorites, productId]
+          : current.favorites.filter((id) => id !== productId),
+      }));
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "We couldn’t update your saved items. Please try again.");
+    }
   }
 
   const value: StoreContextValue = {
@@ -127,6 +221,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     cartCount,
     cartSubtotal,
     favorites,
+    storeLoading: authLoading || (Boolean(user) && storeOwner !== user?.id && !storeError) || storeLoading,
+    storeError,
+    retryStore: () => { if (user) void loadAccountStore(user.id); },
     addToBag,
     changeQuantity,
     isFavorite: (productId) => favorites.includes(productId),
@@ -142,10 +239,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
 function StoreOverlays() {
   const {
-    cart, cartCount, cartSubtotal, changeQuantity, bagOpen, setBagOpen,
+    cart, cartCount, cartSubtotal, changeQuantity, bagOpen, setBagOpen, storeError, storeLoading, retryStore,
     toast,
   } = useStore();
-  const [checkoutMessage, setCheckoutMessage] = useState(false);
 
   useEffect(() => {
     document.body.classList.toggle("is-locked", bagOpen);
@@ -167,14 +263,14 @@ function StoreOverlays() {
       {bagOpen && <motion.div className="store-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
         <button type="button" className="store-backdrop" onClick={() => setBagOpen(false)} aria-label="Close bag" />
         <motion.aside className="bag-panel" role="dialog" aria-modal="true" aria-labelledby="bag-title" initial={{ x: "100%" }} animate={{ x: 0 }} exit={{ x: "100%" }} transition={{ duration: 0.26 }}>
-          <header className="bag-panel-head"><div><span className="eyebrow">FORM/01</span><h2 id="bag-title">Your bag <small>({cartCount})</small></h2></div><button type="button" className="icon-button" onClick={() => setBagOpen(false)} aria-label="Close bag"><X size={19} /></button></header>
+          <header className="bag-panel-head"><div><span className="eyebrow">KORA</span><h2 id="bag-title">Your bag <small>({cartCount})</small></h2></div><button type="button" className="icon-button" onClick={() => setBagOpen(false)} aria-label="Close bag"><X size={19} /></button></header>
           <div className="bag-panel-lines">
-            {cart.length === 0 ? <div className="bag-empty"><ShoppingBag size={28} strokeWidth={1.3} /><p>Your bag is empty.</p><span>Find a fit that feels like yours.</span></div> : cart.map((line) => <article className="bag-line" key={`${line.product.id}-${line.size}`}>
+            {storeLoading ? <div className="bag-empty" role="status"><p>Loading your bag…</p></div> : storeError ? <div className="bag-empty"><p role="alert">{storeError}</p><button type="button" className="text-link" onClick={retryStore}>Try again</button></div> : cart.length === 0 ? <div className="bag-empty"><ShoppingBag size={28} strokeWidth={1.3} /><p>Your bag is empty.</p><span>Find a fit that feels like yours.</span></div> : cart.map((line) => <article className="bag-line" key={`${line.product.id}-${line.size}`}>
               <LinkImage product={line.product} />
-              <div className="bag-line-copy"><div><strong>{line.product.name}</strong><span>{line.product.color} · Size {line.size}</span></div><b>{formatPrice(line.product.price * line.quantity)}</b><div className="bag-quantity"><button type="button" onClick={() => changeQuantity(line.product.id, line.size, -1)} aria-label="Remove one"><Minus size={13} /></button><span>{line.quantity}</span><button type="button" onClick={() => changeQuantity(line.product.id, line.size, 1)} aria-label="Add one"><Plus size={13} /></button></div></div>
+              <div className="bag-line-copy"><div><strong>{line.product.name}</strong><span>{line.product.color} · Size {line.size}</span></div><b>{formatPrice(line.product.price * line.quantity)}</b><div className="bag-quantity"><button type="button" onClick={() => changeQuantity(line.product.id, line.size, -1)} aria-label="Remove one"><Minus size={13} /></button><span>{line.quantity}</span><button type="button" onClick={() => changeQuantity(line.product.id, line.size, 1)} aria-label={line.quantity >= 100 ? "Maximum quantity reached" : "Add one"} disabled={line.quantity >= 100}><Plus size={13} /></button></div></div>
             </article>)}
           </div>
-          {cart.length > 0 && <footer className="bag-panel-foot"><div><span>Subtotal</span><strong>{formatPrice(cartSubtotal)}</strong></div><small>Shipping is calculated at checkout.</small><button type="button" className="button-dark full-width" onClick={() => setCheckoutMessage(true)}>Continue to checkout <ArrowRight size={16} /></button>{checkoutMessage && <p className="checkout-note" role="status">Checkout will be available when payments are connected.</p>}</footer>}
+          {cart.length > 0 && <footer className="bag-panel-foot"><div><span>Subtotal</span><strong>{formatPrice(cartSubtotal)}</strong></div><small>Shipping and taxes are reviewed next.</small><Link href="/checkout" className="button-dark full-width" onClick={() => setBagOpen(false)}>Review your bag <ArrowRight size={16} /></Link></footer>}
         </motion.aside>
       </motion.div>}
     </AnimatePresence>

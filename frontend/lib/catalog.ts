@@ -36,9 +36,6 @@ export type Product = {
   alt: string;
 };
 
-const image = (id: string, width: number, quality = 86) =>
-  `https://images.unsplash.com/${id}?auto=format&fit=crop&w=${width}&q=${quality}`;
-
 export const fits: Fit[] = [
   {
     slug: "straight",
@@ -48,8 +45,8 @@ export const fits: Fit[] = [
     title: "Clean without feeling tight.",
     description: "Room through the thigh, a considered rise, and a leg that stays easy from knee to hem.",
     facts: ["Roomy thigh", "Mid-rise", "Easy leg"],
-    image: image("photo-1515886657613-9f3515b0c78f", 1200),
-    alt: "Person wearing a straight denim fit",
+    image: "/product-classic-straight.jpg",
+    alt: "A model wearing straight dark indigo jeans",
   },
   {
     slug: "relaxed",
@@ -59,8 +56,8 @@ export const fits: Fit[] = [
     title: "Ease where your day needs it.",
     description: "A little more space through the seat and thigh, with enough structure to keep the shape intentional.",
     facts: ["Easy seat", "Soft rise", "Relaxed leg"],
-    image: image("photo-1475178626620-a4d074967452", 1200),
-    alt: "Person wearing relaxed denim jeans",
+    image: "/product-relaxed-fit.jpg",
+    alt: "A model wearing relaxed mid-blue jeans",
   },
   {
     slug: "wide",
@@ -70,8 +67,8 @@ export const fits: Fit[] = [
     title: "A stronger silhouette, made easy.",
     description: "Volume from hip to hem with a clean fall, designed to move without swallowing the person wearing it.",
     facts: ["Balanced seat", "Higher rise", "Full leg"],
-    image: image("photo-1541099649105-f69ad21f3246", 1200),
-    alt: "Person wearing wide leg dark denim jeans",
+    image: "/product-wide-leg.jpg",
+    alt: "A model wearing wide-leg dark indigo jeans",
   },
 ];
 
@@ -81,8 +78,8 @@ export const fitGuides: FitGuide[] = [
     label: "Waist gaps",
     title: "A fit that balances waist and seat.",
     description: "We adjust the waist and seat together to help the waistband sit comfortably while keeping the overall fit balanced.",
-    image: image("photo-1525507119028-ed4c629a60a3", 1200),
-    imageAlt: "Close detail of denim fit and stitching",
+    image: "/product-classic-straight.jpg",
+    imageAlt: "A model wearing straight dark indigo jeans, showing the waist and seat",
     note: "Waist / seat balance",
   },
   {
@@ -90,8 +87,8 @@ export const fitGuides: FitGuide[] = [
     label: "Thighs",
     title: "Comfort through the thigh.",
     description: "The pattern can allow more ease through the thigh while keeping the rest of the silhouette balanced.",
-    image: image("photo-1548883354-94bcfe321cbb", 1200),
-    imageAlt: "Indigo denim with room through the thigh",
+    image: "/product-relaxed-fit.jpg",
+    imageAlt: "A model wearing relaxed mid-blue jeans with room through the thigh",
     note: "Thigh / leg ease",
   },
   {
@@ -99,8 +96,8 @@ export const fitGuides: FitGuide[] = [
     label: "Rise",
     title: "A rise that feels comfortable.",
     description: "We adjust the front and back rise together so the waistband sits where it should when you sit, stand, and move.",
-    image: image("photo-1542272604-787c3835535d", 1200),
-    imageAlt: "Close-up of dark indigo denim at the waist",
+    image: "/product-tapered-fit.jpg",
+    imageAlt: "A model wearing dark-rinse tapered jeans",
     note: "Front / back rise",
   },
   {
@@ -108,8 +105,8 @@ export const fitGuides: FitGuide[] = [
     label: "Length",
     title: "A hem at your preferred length.",
     description: "Start with the leg shape you like, then finish the inseam for your shoes and the way you actually wear denim.",
-    image: image("photo-1517841905240-472988babdf9", 1200),
-    imageAlt: "Person wearing jeans with an intentional hem",
+    image: "/product-wide-leg.jpg",
+    imageAlt: "A model wearing wide-leg jeans with a full-length hem",
     note: "Hem / break",
   },
 ];
@@ -123,8 +120,8 @@ export const products: Product[] = [
     label: "Straight",
     price: 6900,
     description: "Room through the thigh. Clean from knee to hem.",
-    image: image("photo-1548883354-94bcfe321cbb", 1100),
-    alt: "Straight dark denim jeans",
+    image: "/product-classic-straight.jpg",
+    alt: "A model wearing straight dark indigo jeans",
   },
   {
     id: "relaxed-02",
@@ -134,8 +131,8 @@ export const products: Product[] = [
     label: "Relaxed",
     price: 6900,
     description: "More ease through the seat and leg. Built for movement.",
-    image: image("photo-1475178626620-a4d074967452", 1100),
-    alt: "Relaxed mid-blue denim jeans",
+    image: "/product-relaxed-fit.jpg",
+    alt: "A model wearing relaxed mid-blue jeans",
   },
   {
     id: "wide-03",
@@ -145,8 +142,8 @@ export const products: Product[] = [
     label: "Wide",
     price: 7400,
     description: "Intentional volume from hip to hem. A stronger silhouette.",
-    image: image("photo-1541099649105-f69ad21f3246", 1100),
-    alt: "Wide leg dark denim jeans",
+    image: "/product-wide-leg.jpg",
+    alt: "A model wearing wide-leg dark indigo jeans",
   },
 ];
 

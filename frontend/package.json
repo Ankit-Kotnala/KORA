@@ -1,5 +1,5 @@
 {
-  "name": "mybusiprod",
+  "name": "kora-storefront",
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -25,5 +25,8 @@
     "eslint-config-next": "latest",
     "postcss": "latest",
     "typescript": "latest"
+  },
+  "allowScripts": {
+    "unrs-resolver@1.12.2": true
   }
 }

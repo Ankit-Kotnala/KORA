@@ -10,7 +10,7 @@ import { storeProducts } from "@/lib/store-data";
 
 export default function SavedItemsPage() {
   const { user, authLoading, openAuthDialog } = useAuth();
-  const { favorites } = useStore();
+  const { favorites, storeLoading, storeError, retryStore } = useStore();
   const products = storeProducts.filter((product) => favorites.includes(product.id));
 
   if (authLoading) return <main className="saved-page section-shell"><div className="saved-empty" role="status">Checking your account…</div></main>;
@@ -19,6 +19,10 @@ export default function SavedItemsPage() {
     <div className="breadcrumbs"><Link href="/">Home</Link><span>/</span><span>Saved items</span></div>
     <div className="saved-empty"><Heart size={25} strokeWidth={1.3} /><h2>Sign in to see your saved pairs.</h2><p>Your wishlist is available when you&apos;re signed in.</p><button type="button" className="button-dark" onClick={() => openAuthDialog()}>Sign in <ArrowRight size={15} /></button></div>
   </main>;
+
+  if (storeLoading) return <main className="saved-page section-shell"><div className="saved-empty" role="status">Loading your saved pairs…</div></main>;
+
+  if (storeError) return <main className="saved-page section-shell"><div className="saved-empty"><p role="alert">{storeError}</p><button type="button" className="button-dark" onClick={retryStore}>Try again</button></div></main>;
 
   return <main className="saved-page section-shell">
     <div className="breadcrumbs"><Link href="/">Home</Link><span>/</span><span>Saved items</span></div>
