@@ -1,4 +1,4 @@
-import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyPluginAsync, FastifyReply } from "fastify";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { ObjectId } from "mongodb";
 import { compare, hash } from "bcryptjs";
@@ -14,6 +14,7 @@ import {
   usersCollection,
   type UserDocument,
 } from "../../db/mongodb.js";
+import { getSessionUser, legacySessionCookieName, sessionCookieName } from "./auth.session.js";
 
 const emailSchema = z.string().trim().toLowerCase().email().max(254);
 const passwordSchema = z.string().min(8).max(128);
@@ -36,9 +37,12 @@ const googleProfileSchema = z.object({
   name: z.string().nullable().optional(),
 });
 
-const googleStateCookieName = "form_google_state";
-const googleVerifierCookieName = "form_google_verifier";
-const googleReturnToCookieName = "form_google_return_to";
+const googleStateCookieName = "kora_google_state";
+const googleVerifierCookieName = "kora_google_verifier";
+const googleReturnToCookieName = "kora_google_return_to";
+const legacyGoogleStateCookieName = "form_google_state";
+const legacyGoogleVerifierCookieName = "form_google_verifier";
+const legacyGoogleReturnToCookieName = "form_google_return_to";
 const googleOAuthCookieMaxAge = 10 * 60;
 
 const sessionMaxAge = env.SESSION_TTL_DAYS * 24 * 60 * 60;
@@ -57,7 +61,7 @@ function authError(reply: FastifyReply, code: string, message: string, statusCod
 }
 
 function setSessionCookie(reply: FastifyReply, token: string) {
-  reply.setCookie(env.SESSION_COOKIE_NAME, token, {
+  reply.setCookie(sessionCookieName, token, {
     httpOnly: true,
     secure: env.NODE_ENV === "production" || env.COOKIE_SAME_SITE === "none",
     sameSite: env.COOKIE_SAME_SITE,
@@ -67,7 +71,8 @@ function setSessionCookie(reply: FastifyReply, token: string) {
 }
 
 function clearSessionCookie(reply: FastifyReply) {
-  reply.clearCookie(env.SESSION_COOKIE_NAME, { path: "/" });
+  reply.clearCookie(sessionCookieName, { path: "/" });
+  if (legacySessionCookieName !== sessionCookieName) reply.clearCookie(legacySessionCookieName, { path: "/" });
 }
 
 function isGoogleOAuthConfigured() {
@@ -88,6 +93,9 @@ function clearGoogleOAuthCookies(reply: FastifyReply) {
   reply.clearCookie(googleStateCookieName, { path: "/" });
   reply.clearCookie(googleVerifierCookieName, { path: "/" });
   reply.clearCookie(googleReturnToCookieName, { path: "/" });
+  reply.clearCookie(legacyGoogleStateCookieName, { path: "/" });
+  reply.clearCookie(legacyGoogleVerifierCookieName, { path: "/" });
+  reply.clearCookie(legacyGoogleReturnToCookieName, { path: "/" });
 }
 
 function matchesState(expected: string | undefined, received: string | undefined) {
@@ -131,20 +139,6 @@ async function createSession(userId: ObjectId, reply: FastifyReply) {
   setSessionCookie(reply, token);
 }
 
-async function getSessionUser(request: FastifyRequest) {
-  const token = request.cookies[env.SESSION_COOKIE_NAME];
-  if (!token) return null;
-
-  const database = await getMongoDatabase();
-  const session = await sessionsCollection(database).findOne({
-    tokenHash: hashSessionToken(token),
-    expiresAt: { $gt: new Date() },
-  });
-
-  if (!session) return null;
-  return usersCollection(database).findOne({ _id: session.userId });
-}
-
 export const authRoutes: FastifyPluginAsync = async (app) => {
   app.get("/auth/providers", async () => ({
     data: { google: isGoogleOAuthConfigured() },
@@ -174,9 +168,9 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.get<{ Querystring: { code?: string; state?: string; error?: string } }>("/auth/google/callback", async (request, reply) => {
-    const stateCookie = request.cookies[googleStateCookieName];
-    const verifier = request.cookies[googleVerifierCookieName];
-    const returnTo = safeReturnTo(request.cookies[googleReturnToCookieName]);
+    const stateCookie = request.cookies[googleStateCookieName] ?? request.cookies[legacyGoogleStateCookieName];
+    const verifier = request.cookies[googleVerifierCookieName] ?? request.cookies[legacyGoogleVerifierCookieName];
+    const returnTo = safeReturnTo(request.cookies[googleReturnToCookieName] ?? request.cookies[legacyGoogleReturnToCookieName]);
     clearGoogleOAuthCookies(reply);
 
     if (request.query.error) return reply.redirect(loginRedirect("google_cancelled", returnTo));
@@ -219,7 +213,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
           await users.updateOne({ _id: user._id }, { $set: { googleSub: profile.sub, updatedAt: new Date() } });
         } else {
           const now = new Date();
-          const providedName = profile.name?.trim() || profile.email.split("@")[0] || "FORM/01 customer";
+          const providedName = profile.name?.trim() || profile.email.split("@")[0] || "KORA customer";
           user = {
             _id: new ObjectId(),
             email: profile.email,
@@ -318,7 +312,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     }
 
     try {
-      const user = await getSessionUser(request);
+      const user = await getSessionUser(request, reply);
       return reply.send({ data: { user: user ? publicUser(user) : null }, meta: { configured: true } });
     } catch (error) {
       app.log.error(error, "Session lookup failed");
@@ -327,7 +321,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.post("/auth/logout", async (request, reply) => {
-    const token = request.cookies[env.SESSION_COOKIE_NAME];
+    const token = request.cookies[sessionCookieName] ?? request.cookies[legacySessionCookieName];
 
     try {
       if (token && isMongoConfigured()) {

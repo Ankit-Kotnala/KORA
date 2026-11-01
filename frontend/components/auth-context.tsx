@@ -24,11 +24,16 @@ export function useAuth() {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<AuthUser | null>(null);
+  const [user, setUserState] = useState<AuthUser | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
   const [authDialogMessage, setAuthDialogMessage] = useState<string | null>(null);
   const pendingSuccessAction = useRef<(() => void) | null>(null);
+  const userRevision = useRef(0);
+  const setUser = useCallback((nextUser: AuthUser | null) => {
+    userRevision.current += 1;
+    setUserState(nextUser);
+  }, []);
 
   const openAuthDialog = useCallback((options?: { message?: string; onSuccess?: () => void }) => {
     pendingSuccessAction.current = options?.onSuccess ?? null;
@@ -49,21 +54,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const onSuccess = pendingSuccessAction.current;
     pendingSuccessAction.current = null;
     if (onSuccess) window.setTimeout(onSuccess, 0);
-  }, []);
-
-  const loadUser = useCallback(async () => {
-    try {
-      setUser(await getCurrentUser());
-    } catch {
-      setUser(null);
-    } finally {
-      setAuthLoading(false);
-    }
-  }, []);
+  }, [setUser]);
 
   useEffect(() => {
-    void loadUser();
-  }, [loadUser]);
+    let active = true;
+    const revision = userRevision.current;
+    getCurrentUser().then((currentUser) => {
+      if (active && revision === userRevision.current) setUserState(currentUser);
+    }).catch(() => {
+      if (active && revision === userRevision.current) setUserState(null);
+    }).finally(() => {
+      if (active) setAuthLoading(false);
+    });
+    return () => { active = false; };
+  }, []);
 
   return <AuthContext.Provider value={{ user, authLoading, setUser, authDialogOpen, authDialogMessage, openAuthDialog, closeAuthDialog, completeSignIn }}>{children}</AuthContext.Provider>;
 }

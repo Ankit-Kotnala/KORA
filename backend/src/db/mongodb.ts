@@ -22,6 +22,77 @@ export type SessionDocument = {
   createdAt: Date;
 };
 
+export type CustomerCartLineDocument = {
+  _id?: ObjectId;
+  userId: ObjectId;
+  productId: string;
+  size: string;
+  quantity: number;
+  custom?: { fit: "straight" | "relaxed" | "wide"; price: number };
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+export type CustomerSavedItemDocument = {
+  _id?: ObjectId;
+  userId: ObjectId;
+  productId: string;
+  createdAt: Date;
+};
+
+export type NewsletterSignupDocument = {
+  _id?: ObjectId;
+  email: string;
+  status: "pending" | "subscribed" | "unsubscribed";
+  source: "website";
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+export type CustomFitQuoteDocument = {
+  _id?: ObjectId;
+  quoteId: string;
+  userId: ObjectId;
+  fit: "straight" | "relaxed" | "wide";
+  measurements: { waist: number; seat: number; thigh: number; inseam: number };
+  adjustments: { seat: number; thigh: number; rise: number; length: number };
+  pricePaise: number;
+  leadTimeBusinessDays: { min: number; max: number };
+  createdAt: Date;
+  expiresAt: Date;
+};
+
+export type OperationsProductDocument = {
+  _id?: ObjectId;
+  productId: string;
+  name: string;
+  category: "Jeans" | "Trousers" | "Chinos" | "Shorts";
+  description: string;
+  pricePaise: number;
+  variants: { size: string; stock: number }[];
+  supplier: string;
+  qualityStatus: "pending" | "approved" | "rejected";
+  qualityNotes: string;
+  createdAt: Date;
+  updatedAt: Date;
+  updatedBy: ObjectId;
+};
+
+export type OperationsDiscountDocument = {
+  _id?: ObjectId;
+  code: string;
+  percentOff: number;
+  firstOrderOnly: boolean;
+  oncePerCustomer: boolean;
+  maxRedemptions: number | null;
+  startsAt: Date | null;
+  endsAt: Date | null;
+  enabled: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+  updatedBy: ObjectId;
+};
+
 let client: MongoClient | null = null;
 let database: Db | null = null;
 let indexesReady = false;
@@ -50,6 +121,15 @@ export async function getMongoDatabase() {
       usersCollection(database).createIndex({ googleSub: 1 }, { unique: true, sparse: true }),
       sessionsCollection(database).createIndex({ tokenHash: 1 }, { unique: true }),
       sessionsCollection(database).createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+      customerCartCollection(database).createIndex({ userId: 1, productId: 1, size: 1 }, { unique: true }),
+      customerCartCollection(database).createIndex({ userId: 1 }),
+      customerSavedItemsCollection(database).createIndex({ userId: 1, productId: 1 }, { unique: true }),
+      customerSavedItemsCollection(database).createIndex({ userId: 1 }),
+      newsletterSignupsCollection(database).createIndex({ email: 1 }, { unique: true }),
+      customFitQuotesCollection(database).createIndex({ quoteId: 1 }, { unique: true }),
+      customFitQuotesCollection(database).createIndex({ userId: 1, createdAt: -1 }),
+      operationsProductsCollection(database).createIndex({ productId: 1 }, { unique: true }),
+      operationsDiscountsCollection(database).createIndex({ code: 1 }, { unique: true }),
     ]);
     indexesReady = true;
   }
@@ -63,6 +143,30 @@ export function usersCollection(db: Db): Collection<UserDocument> {
 
 export function sessionsCollection(db: Db): Collection<SessionDocument> {
   return db.collection<SessionDocument>("sessions");
+}
+
+export function customerCartCollection(db: Db): Collection<CustomerCartLineDocument> {
+  return db.collection<CustomerCartLineDocument>("customer_carts");
+}
+
+export function customerSavedItemsCollection(db: Db): Collection<CustomerSavedItemDocument> {
+  return db.collection<CustomerSavedItemDocument>("customer_saved_items");
+}
+
+export function newsletterSignupsCollection(db: Db): Collection<NewsletterSignupDocument> {
+  return db.collection<NewsletterSignupDocument>("newsletter_signups");
+}
+
+export function customFitQuotesCollection(db: Db): Collection<CustomFitQuoteDocument> {
+  return db.collection<CustomFitQuoteDocument>("custom_fit_quotes");
+}
+
+export function operationsProductsCollection(db: Db): Collection<OperationsProductDocument> {
+  return db.collection<OperationsProductDocument>("operations_products");
+}
+
+export function operationsDiscountsCollection(db: Db): Collection<OperationsDiscountDocument> {
+  return db.collection<OperationsDiscountDocument>("operations_discounts");
 }
 
 export function createSessionToken() {

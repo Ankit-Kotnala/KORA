@@ -3,6 +3,10 @@ import { randomUUID } from "node:crypto";
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 
+import { env } from "../../config/env.js";
+import { customFitQuotesCollection, getMongoDatabase, isMongoConfigured } from "../../db/mongodb.js";
+import { getSessionUser } from "../auth/auth.session.js";
+
 const fitSchema = z.enum(["straight", "relaxed", "wide"]);
 const measurementsSchema = z.object({
   waist: z.number().positive().max(70),
@@ -38,17 +42,31 @@ export const customOrderRoutes: FastifyPluginAsync = async (app) => {
       });
     }
 
-    return {
-      data: {
+    const { CUSTOM_FIT_PRICE_PAISE: pricePaise, CUSTOM_FIT_LEAD_MIN_DAYS: min, CUSTOM_FIT_LEAD_MAX_DAYS: max, CUSTOM_FIT_QUOTE_TTL_DAYS: ttlDays } = env;
+    if (!pricePaise || !min || !max || !ttlDays || min > max || !isMongoConfigured()) {
+      return reply.code(503).send({ error: { code: "QUOTES_UNAVAILABLE", message: "Custom quotes aren’t available yet. Please check back soon." } });
+    }
+
+    try {
+      const user = await getSessionUser(request, reply);
+      if (!user) return reply.code(401).send({ error: { code: "AUTH_REQUIRED", message: "Sign in to request a custom quote." } });
+      const now = new Date();
+      const quote = {
         quoteId: randomUUID(),
+        userId: user._id,
         fit: result.data.fit,
         measurements: result.data.measurements,
         adjustments: result.data.adjustments ?? { seat: 0, thigh: 0, rise: 0, length: 0 },
-        price: 8900,
-        currency: "INR",
-        leadTimeBusinessDays: { min: 10, max: 14 },
-        status: "quote_only",
-      },
-    };
+        pricePaise,
+        leadTimeBusinessDays: { min, max },
+        createdAt: now,
+        expiresAt: new Date(now.getTime() + ttlDays * 86_400_000),
+      };
+      await customFitQuotesCollection(await getMongoDatabase()).insertOne(quote);
+      return { data: { quoteId: quote.quoteId, fit: quote.fit, measurements: quote.measurements, adjustments: quote.adjustments, price: pricePaise / 100, currency: "INR", leadTimeBusinessDays: quote.leadTimeBusinessDays, expiresAt: quote.expiresAt.toISOString(), status: "quote_only" } };
+    } catch (error) {
+      app.log.error(error, "Custom quote creation failed");
+      return reply.code(503).send({ error: { code: "QUOTES_UNAVAILABLE", message: "We couldn’t create your quote. Please try again." } });
+    }
   });
 };
