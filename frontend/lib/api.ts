@@ -36,7 +36,26 @@ export type AuthUser = {
   id: string;
   name: string;
   email: string;
+  phone?: string;
   createdAt: string;
+};
+
+export type DeliveryAddress = {
+  id: string;
+  recipient: string;
+  phone: string;
+  line1: string;
+  line2: string;
+  city: string;
+  state: string;
+  pincode: string;
+  landmark: string;
+  isDefault: boolean;
+};
+
+export type AccountProfile = {
+  user: AuthUser;
+  addresses: DeliveryAddress[];
 };
 
 export type AuthProviders = { google: boolean };
@@ -121,6 +140,21 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
   return payload.data.user;
 }
 
+export async function getAccountProfile() {
+  return requestAuth<AccountProfile>("/api/v1/auth/profile");
+}
+
+export async function updateAccountProfile(input: {
+  name: string;
+  phone: string;
+  addresses: DeliveryAddress[];
+}) {
+  return requestAuth<AccountProfile>("/api/v1/auth/profile", {
+    method: "PUT",
+    body: JSON.stringify(input),
+  });
+}
+
 export async function getAuthProviders(): Promise<AuthProviders> {
   const response = await fetch(`${API_BASE_URL}/api/v1/auth/providers`, {
     headers: { Accept: "application/json" },
@@ -136,7 +170,7 @@ export function getGoogleAuthUrl(returnTo = "/") {
   return url.toString();
 }
 
-export async function signUp(input: { name: string; email: string; password: string }) {
+export async function signUp(input: { name: string; email: string; phone: string; password: string }) {
   const payload = await requestAuth<{ user: AuthUser }>("/api/v1/auth/signup", {
     method: "POST",
     body: JSON.stringify(input),
