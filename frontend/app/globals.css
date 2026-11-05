@@ -827,6 +827,7 @@ h1, h2, h3, p { text-wrap: balance; }
 .auth-dialog-wordmark .kora-logo-mark { width: 27px; height: 27px; }
 .auth-dialog-close { display: grid; width: 34px; height: 34px; place-items: center; border: 1px solid var(--line); background: transparent; color: var(--ink); transition: background .16s ease; }
 .auth-dialog-close:hover { background: #ebe9e3; }
+.auth-dialog-close:focus-visible { outline: 1px solid var(--accent-bright); outline-offset: 1px; }
 .auth-dialog-body h2 { margin: 7px 0 0; font-family: var(--font-editorial); font-size: clamp(2rem, 6vw, 2.55rem); font-weight: 400; letter-spacing: -.05em; line-height: 1.04; }
 .login-intro { margin: 9px 0 22px; color: #73746f; font-size: .92rem; line-height: 1.55; }
 .login-intro strong { color: var(--ink); font-weight: 600; }
@@ -845,6 +846,7 @@ h1, h2, h3, p { text-wrap: balance; }
 .login-input-wrap input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font-size: .92rem; }
 .login-input-wrap input::placeholder { color: #a1a29e; }
 .login-input-wrap button { display: grid; flex: 0 0 auto; place-items: center; border: 0; background: transparent; padding: 3px; color: #777975; }
+.login-field-hint { margin-top: -2px; color: #858680; font-size: .74rem; font-weight: 400; line-height: 1.4; }
 .login-submit { display: flex; justify-content: space-between; margin-top: 2px; }
 .login-switch { display: flex; justify-content: center; gap: 5px; margin: 18px 0 0; color: #70716d; font-size: .84rem; }
 .login-switch button { border: 0; background: transparent; padding: 0; color: #1b1c1a; font-size: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
@@ -855,8 +857,66 @@ h1, h2, h3, p { text-wrap: balance; }
 .login-signout { display: block; margin: 14px auto 0; border: 0; background: transparent; color: #6d6e69; font-size: .813rem; text-decoration: underline; text-underline-offset: 3px; }
 .login-signout:disabled { opacity: .55; }
 
+/* Signed-in profile and delivery address drawer */
+.auth-dialog.account-drawer { position: fixed; inset: 0 0 0 auto; width: min(960px, max(520px, 50vw)); height: 100dvh; max-height: 100dvh; margin: 0; overflow: hidden; border: 0; border-left: 1px solid #d9d8d1; box-shadow: -22px 0 70px rgb(0 0 0 / 22%); }
+.auth-dialog.account-drawer::backdrop { background: rgb(10 12 12 / 50%); backdrop-filter: blur(3px); }
+.account-drawer .auth-dialog-content { display: flex; height: 100%; min-height: 0; flex-direction: column; padding: 24px clamp(22px, 4vw, 38px) 20px; }
+.account-drawer .auth-dialog-topline { flex: 0 0 auto; margin-bottom: 22px; }
+.account-drawer-body { min-height: 0; flex: 1; overflow: auto; padding: 0 5px 8px 0; }
+.account-drawer-body h2 { max-width: 400px; font-size: clamp(2rem, 4vw, 2.55rem); }
+.account-drawer-body .login-intro { margin-bottom: 15px; }
+.account-signed-in { display: grid; gap: 3px; margin: 0 0 6px; color: #73746f; font-size: .75rem; }
+.account-signed-in strong { overflow-wrap: anywhere; color: #252624; font-size: .83rem; font-weight: 600; }
+.account-loading { margin: 18px 0; color: var(--muted); font-size: .87rem; }
+.account-retry { width: 100%; min-height: 42px; margin-top: 14px; border: 1px solid var(--line); background: #fff; font-size: .84rem; }
+.account-section { border-top: 1px solid var(--line); padding: 20px 0 22px; }
+.account-section-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; margin-bottom: 15px; }
+.account-section-heading .eyebrow { font-size: .69rem; }
+.account-section-heading h3 { margin: 4px 0 0; font-family: var(--font-editorial); font-size: 1.45rem; font-weight: 400; letter-spacing: -.03em; }
+.account-form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px 13px; }
+.account-form label:nth-child(3), .account-form > .button-dark { grid-column: 1 / -1; }
+.account-form label, .address-form label { gap: 5px; color: #393a37; font-size: .78rem; font-weight: 600; }
+.account-form label span, .address-form label span { display: flex; align-items: baseline; gap: 6px; }
+.account-form label small, .address-form label small { color: #898a85; font-size: .7rem; font-weight: 400; }
+.account-form input, .address-form input:not([type="checkbox"]) { width: 100%; height: 42px; border: 1px solid #d7d6d0; background: #fff; padding: 0 11px; color: var(--ink); font-size: .87rem; }
+.account-form input:focus, .address-form input:not([type="checkbox"]):focus { border-color: var(--accent-hover); outline: 1px solid var(--accent-hover); }
+.account-form input:disabled { background: #eeede8; color: #777975; }
+.account-form .button-dark, .address-form .button-dark { min-height: 43px; margin-top: 3px; font-size: .84rem; }
+.account-add-address { display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; padding: 5px 0; color: #334f99; font-size: .78rem; font-weight: 600; white-space: nowrap; }
+.account-add-address:hover { color: #1f376f; }
+.account-address-empty { display: grid; justify-items: start; gap: 7px; border: 1px solid var(--line); background: #f0efea; padding: 17px; color: var(--muted); }
+.account-address-empty > svg { color: var(--accent); }
+.account-address-empty p { margin: 1px 0 0; color: var(--ink); font-size: .9rem; font-weight: 600; }
+.account-address-empty span { font-size: .78rem; line-height: 1.45; }
+.account-address-card { border: 1px solid var(--line); background: #faf9f6; margin-bottom: 9px; padding: 13px 14px 11px; }
+.account-address-card-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.account-address-card-top > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.account-address-card-top strong { font-size: .87rem; }
+.account-default-label { display: inline-flex; align-items: center; gap: 3px; background: #e9edf7; padding: 3px 6px; color: #334f99; font-size: .66rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.account-edit-address, .address-form-heading button { display: grid; width: 29px; height: 29px; flex: 0 0 auto; place-items: center; border: 1px solid var(--line); background: transparent; color: #666862; }
+.account-edit-address:hover, .address-form-heading button:hover { background: #eeede8; color: var(--ink); }
+.account-address-card > p { margin: 8px 0 5px; color: #5d5f5a; font-size: .8rem; line-height: 1.5; }
+.account-address-phone { color: #777975; font-size: .75rem; }
+.account-address-actions { display: flex; gap: 16px; border-top: 1px solid #e6e5df; margin-top: 10px; padding-top: 9px; }
+.account-address-actions button { border: 0; background: transparent; padding: 0; color: #53679f; font-size: .74rem; font-weight: 600; }
+.account-address-actions button:last-child { color: #777975; }
+.account-address-actions button:disabled { cursor: not-allowed; opacity: .5; }
+.address-form { display: grid; gap: 11px; border: 1px solid #d7d6d0; background: #f0efea; margin-top: 12px; padding: 14px; }
+.address-form-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px; }
+.address-form-heading h4 { margin: 0; font-family: var(--font-editorial); font-size: 1.18rem; font-weight: 400; }
+.address-form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+.address-form-row label { min-width: 0; }
+.address-default-toggle { display: flex !important; align-items: center; gap: 8px !important; color: #5f615c !important; font-weight: 400 !important; }
+.address-default-toggle input { width: 15px; height: 15px; accent-color: var(--accent); }
+.account-signout { margin: 16px 0 3px; }
+
 @media (max-width: 760px) {
   .auth-dialog { width: calc(100vw - 24px); max-height: calc(100dvh - 24px); }
   .auth-dialog-content { padding: 22px; }
   .auth-dialog-topline { margin-bottom: 25px; }
+  .auth-dialog.account-drawer { width: 100vw; max-height: 100dvh; }
+  .account-drawer .auth-dialog-content { padding: 18px 21px max(16px, env(safe-area-inset-bottom)); }
+  .account-drawer .auth-dialog-topline { margin-bottom: 17px; }
+  .account-form { grid-template-columns: 1fr; }
+  .account-form label:nth-child(3), .account-form > .button-dark { grid-column: auto; }
 }

@@ -12,22 +12,59 @@ import {
   isMongoConfigured,
   sessionsCollection,
   usersCollection,
+  type DeliveryAddressDocument,
   type UserDocument,
 } from "../../db/mongodb.js";
 import { getSessionUser, legacySessionCookieName, sessionCookieName } from "./auth.session.js";
 
 const emailSchema = z.string().trim().toLowerCase().email().max(254);
 const passwordSchema = z.string().min(8).max(128);
+const indianMobilePattern = /^(?:\+?91[\s-]?)?[6-9]\d{9}$/;
+const requiredPhoneSchema = z.string().trim().max(20).regex(indianMobilePattern, "Enter a valid Indian mobile number.");
 
 const signupSchema = z.object({
   name: z.string().trim().min(2).max(80),
   email: emailSchema,
+  phone: requiredPhoneSchema,
   password: passwordSchema,
 });
 
 const loginSchema = z.object({
   email: emailSchema,
   password: passwordSchema,
+});
+
+const phoneSchema = z.string().trim().max(20).refine(
+  (value) => value === "" || indianMobilePattern.test(value),
+  "Enter a valid Indian mobile number.",
+);
+
+const deliveryAddressSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  recipient: z.string().trim().min(2).max(80),
+  phone: requiredPhoneSchema,
+  line1: z.string().trim().min(3).max(120),
+  line2: z.string().trim().max(120),
+  city: z.string().trim().min(2).max(60),
+  state: z.string().trim().min(2).max(60),
+  pincode: z.string().trim().regex(/^\d{6}$/, "Enter a 6-digit PIN code."),
+  landmark: z.string().trim().max(80),
+  isDefault: z.boolean(),
+});
+
+const profileSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  phone: phoneSchema,
+  addresses: z.array(deliveryAddressSchema).max(10),
+}).superRefine(({ addresses }, context) => {
+  const ids = new Set<string>();
+  for (const address of addresses) {
+    if (ids.has(address.id)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: "Address IDs must be unique.", path: ["addresses"] });
+      return;
+    }
+    ids.add(address.id);
+  }
 });
 
 const googleProfileSchema = z.object({
@@ -52,6 +89,7 @@ function publicUser(user: UserDocument) {
     id: user._id.toHexString(),
     name: user.name,
     email: user.email,
+    phone: user.phone ?? "",
     createdAt: user.createdAt.toISOString(),
   };
 }
@@ -244,7 +282,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
       return reply.code(400).send({
         error: {
           code: "INVALID_SIGNUP",
-          message: "Enter a name, a valid email, and a password of at least 8 characters.",
+          message: "Enter your name, a valid email, an Indian mobile number, and a password of at least 8 characters.",
           fields: result.error.flatten().fieldErrors,
         },
       });
@@ -264,6 +302,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
         _id: new ObjectId(),
         name: result.data.name,
         email: result.data.email,
+        phone: result.data.phone,
         passwordHash: await hash(result.data.password, 12),
         createdAt: now,
         updatedAt: now,
@@ -317,6 +356,64 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     } catch (error) {
       app.log.error(error, "Session lookup failed");
       return authError(reply, "AUTH_UNAVAILABLE", "We could not check your session right now.");
+    }
+  });
+
+  app.get("/auth/profile", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    if (!isMongoConfigured()) {
+      return authError(reply, "AUTH_NOT_CONFIGURED", "Authentication is not configured on the server.");
+    }
+
+    try {
+      const user = await getSessionUser(request, reply);
+      if (!user) return authError(reply, "NOT_SIGNED_IN", "Please sign in to view your account.", 401);
+      return reply.send({ data: { user: publicUser(user), addresses: user.addresses ?? [] } });
+    } catch (error) {
+      app.log.error(error, "Account profile lookup failed");
+      return authError(reply, "PROFILE_UNAVAILABLE", "We could not load your account right now.");
+    }
+  });
+
+  app.put("/auth/profile", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    if (!isMongoConfigured()) {
+      return authError(reply, "AUTH_NOT_CONFIGURED", "Authentication is not configured on the server.");
+    }
+
+    const result = profileSchema.safeParse(request.body);
+    if (!result.success) {
+      return reply.code(400).send({
+        error: {
+          code: "INVALID_PROFILE",
+          message: "Check your name, mobile number, and delivery address details.",
+          fields: result.error.flatten().fieldErrors,
+        },
+      });
+    }
+
+    try {
+      const user = await getSessionUser(request, reply);
+      if (!user) return authError(reply, "NOT_SIGNED_IN", "Please sign in to update your account.", 401);
+
+      const addresses: DeliveryAddressDocument[] = result.data.addresses;
+      if (addresses.length > 0) {
+        const defaultAddress = addresses.findIndex((address) => address.isDefault);
+        const defaultIndex = defaultAddress >= 0 ? defaultAddress : 0;
+        addresses.forEach((address, index) => { address.isDefault = index === defaultIndex; });
+      }
+
+      const updatedAt = new Date();
+      await usersCollection(await getMongoDatabase()).updateOne(
+        { _id: user._id },
+        { $set: { name: result.data.name, phone: result.data.phone, addresses, updatedAt } },
+      );
+
+      const updatedUser: UserDocument = { ...user, name: result.data.name, phone: result.data.phone, addresses, updatedAt };
+      return reply.send({ data: { user: publicUser(updatedUser), addresses } });
+    } catch (error) {
+      app.log.error(error, "Account profile update failed");
+      return authError(reply, "PROFILE_UNAVAILABLE", "We could not save your account right now.");
     }
   });
 

@@ -8,10 +8,25 @@ export type UserDocument = {
   _id: ObjectId;
   email: string;
   name: string;
+  phone?: string;
+  addresses?: DeliveryAddressDocument[];
   passwordHash?: string;
   googleSub?: string;
   createdAt: Date;
   updatedAt: Date;
+};
+
+export type DeliveryAddressDocument = {
+  id: string;
+  recipient: string;
+  phone: string;
+  line1: string;
+  line2: string;
+  city: string;
+  state: string;
+  pincode: string;
+  landmark: string;
+  isDefault: boolean;
 };
 
 export type SessionDocument = {
