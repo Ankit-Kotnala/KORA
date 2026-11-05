@@ -27,6 +27,17 @@ const envSchema = z.object({
   RAZORPAY_KEY_ID: z.string().min(1).optional(),
   RAZORPAY_KEY_SECRET: z.string().min(1).optional(),
   RAZORPAY_WEBHOOK_SECRET: z.string().min(1).optional(),
+}).superRefine((values, context) => {
+  if (!values.GOOGLE_REDIRECT_URI) return;
+
+  const redirect = new URL(values.GOOGLE_REDIRECT_URI);
+  if (redirect.pathname !== "/api/v1/auth/google/callback") {
+    context.addIssue({ code: "custom", path: ["GOOGLE_REDIRECT_URI"], message: "Use the backend callback path /api/v1/auth/google/callback." });
+  }
+
+  if (values.NODE_ENV === "development" && redirect.origin === new URL(values.FRONTEND_ORIGIN).origin) {
+    context.addIssue({ code: "custom", path: ["GOOGLE_REDIRECT_URI"], message: "Google's callback must point to the backend server, not the frontend origin." });
+  }
 });
 
 export const env = envSchema.parse(process.env);
