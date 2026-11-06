@@ -76,7 +76,7 @@ export default function CampaignHero() {
     aria-roledescription="carousel"
   >
     <div className="campaign-hero-media" aria-live="off">
-      <Image key={slide.image} src={slide.image} alt={slide.imageAlt} fill priority={activeSlide === 0} sizes="100vw" className="campaign-hero-image" />
+      <Image key={slide.image} src={slide.image} alt={slide.imageAlt} fill priority={activeSlide === 0} sizes="100vw" className={`campaign-hero-image campaign-hero-image-${activeSlide}`} />
     </div>
     <div className="campaign-hero-shade" />
     <div className="campaign-copy" key={slide.label}>
