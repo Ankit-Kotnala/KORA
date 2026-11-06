@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, Check, Eye, EyeOff, LockKeyhole, Mail, MapPin, Pencil, Phone, Plus, Trash2, UserRound, X } from "lucide-react";
+import { ArrowRight, Briefcase, Check, Eye, EyeOff, Home, LockKeyhole, Mail, MapPin, Pencil, Phone, Plus, Trash2, UserRound, X } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth-context";
@@ -13,6 +13,7 @@ type AddressDraft = Omit<DeliveryAddress, "id">;
 
 const emptyAddress: AddressDraft = {
   recipient: "",
+  label: "Home",
   phone: "",
   line1: "",
   line2: "",
@@ -47,6 +48,7 @@ function OpenAuthDialog() {
   const [profileName, setProfileName] = useState(user?.name ?? "");
   const [profilePhone, setProfilePhone] = useState(user?.phone ?? "");
   const [addresses, setAddresses] = useState<DeliveryAddress[]>([]);
+  const [showAddressTypePicker, setShowAddressTypePicker] = useState(false);
   const [showAddressForm, setShowAddressForm] = useState(false);
   const [editingAddressId, setEditingAddressId] = useState<string | null>(null);
   const [addressDraft, setAddressDraft] = useState<AddressDraft>(emptyAddress);
@@ -153,6 +155,7 @@ function OpenAuthDialog() {
       setAddresses(updated.addresses);
       setUser(updated.user);
       setNotice(successMessage);
+      setShowAddressTypePicker(false);
       setShowAddressForm(false);
       setEditingAddressId(null);
       setAddressDraft(emptyAddress);
@@ -185,6 +188,7 @@ function OpenAuthDialog() {
     const { id, ...draft } = address;
     setEditingAddressId(id);
     setAddressDraft(draft);
+    setShowAddressTypePicker(false);
     setShowAddressForm(true);
     setNotice(null);
     setError(null);
@@ -203,6 +207,21 @@ function OpenAuthDialog() {
 
   function updateAddressField(field: keyof AddressDraft, value: string | boolean) {
     setAddressDraft((current) => ({ ...current, [field]: value }));
+  }
+
+  function beginAddingAddress() {
+    setEditingAddressId(null);
+    setAddressDraft({ ...emptyAddress, recipient: profileName, phone: profilePhone, isDefault: addresses.length === 0 });
+    setShowAddressForm(false);
+    setShowAddressTypePicker(true);
+    setNotice(null);
+    setError(null);
+  }
+
+  function chooseAddressType(label: DeliveryAddress["label"]) {
+    setAddressDraft((current) => ({ ...current, label }));
+    setShowAddressTypePicker(false);
+    setShowAddressForm(true);
   }
 
   return <dialog
@@ -238,16 +257,28 @@ function OpenAuthDialog() {
           </section>
 
           <section className="account-section account-addresses" aria-labelledby="account-addresses-heading">
-            <div className="account-section-heading"><div><p className="eyebrow">02 / Delivery</p><h3 id="account-addresses-heading">Saved addresses</h3></div><button type="button" className="account-add-address" disabled={addresses.length >= 10} title={addresses.length >= 10 ? "You can save up to 10 addresses." : undefined} onClick={() => { setAddressDraft({ ...emptyAddress, recipient: profileName, phone: profilePhone, isDefault: addresses.length === 0 }); setEditingAddressId(null); setShowAddressForm(true); setNotice(null); setError(null); }}><Plus size={15} /> Add address</button></div>
-            {addresses.length === 0 && !showAddressForm && <div className="account-address-empty"><MapPin size={18} /><p>No delivery addresses yet.</p><span>Save a delivery address with your KORA account.</span></div>}
+            <div className="account-section-heading">
+              <div><p className="eyebrow">02 / Delivery</p><h3 id="account-addresses-heading">Saved addresses</h3></div>
+              <button type="button" className="account-add-address" disabled={addresses.length >= 10} title={addresses.length >= 10 ? "You can save up to 10 addresses." : undefined} onClick={beginAddingAddress}><Plus size={15} /> Add address</button>
+            </div>
+            {showAddressTypePicker && <div className="address-type-picker">
+              <div><p className="eyebrow">{editingAddressId ? "CHANGE ADDRESS TYPE" : "NEW DELIVERY ADDRESS"}</p><h4>Where should we save it?</h4></div>
+              <div className="address-type-options" role="group" aria-label="Choose an address type">
+                <button type="button" className="address-type-option" onClick={() => chooseAddressType("Home")}><Home size={19} /><span>Home</span></button>
+                <button type="button" className="address-type-option" onClick={() => chooseAddressType("Work")}><Briefcase size={19} /><span>Work</span></button>
+                <button type="button" className="address-type-option" onClick={() => chooseAddressType("Other")}><MapPin size={19} /><span>Other</span></button>
+              </div>
+              <button type="button" className="address-picker-cancel" onClick={() => { setShowAddressTypePicker(false); setShowAddressForm(Boolean(editingAddressId)); }}>Cancel</button>
+            </div>}
+            {addresses.length === 0 && !showAddressForm && !showAddressTypePicker && <div className="account-address-empty"><MapPin size={18} /><p>No delivery addresses yet.</p><span>Save a delivery address with your KORA account.</span></div>}
             {addresses.map((address) => <article className="account-address-card" key={address.id}>
-              <div className="account-address-card-top"><div><strong>{address.recipient}</strong>{address.isDefault && <span className="account-default-label"><Check size={12} /> Default</span>}</div><button type="button" className="account-edit-address" onClick={() => editAddress(address)} aria-label={`Edit address for ${address.recipient}`}><Pencil size={14} /></button></div>
+              <div className="account-address-card-top"><div><strong>{address.recipient}</strong><span className="account-address-type-label">{address.label}</span>{address.isDefault && <span className="account-default-label"><Check size={12} /> Default</span>}</div><button type="button" className="account-edit-address" onClick={() => editAddress(address)} aria-label={`Edit address for ${address.recipient}`}><Pencil size={14} /></button></div>
               <p>{address.line1}{address.line2 ? `, ${address.line2}` : ""}<br />{address.city}, {address.state} {address.pincode}{address.landmark ? <><br />Near {address.landmark}</> : null}</p>
               <span className="account-address-phone">{address.phone}</span>
               <div className="account-address-actions">{!address.isDefault && <button type="button" onClick={() => makeDefaultAddress(address.id)} disabled={accountSaving}>Make default</button>}<button type="button" onClick={() => removeAddress(address.id)} disabled={accountSaving}>Remove</button></div>
             </article>)}
             {showAddressForm && <form className="address-form" onSubmit={saveAddress}>
-              <div className="address-form-heading"><h4>{editingAddressId ? "Edit address" : "Add a delivery address"}</h4><button type="button" onClick={() => { setShowAddressForm(false); setEditingAddressId(null); setAddressDraft(emptyAddress); }} aria-label="Cancel address edit"><X size={15} /></button></div>
+              <div className="address-form-heading"><div><p className="eyebrow">{addressDraft.label} ADDRESS</p><h4>{editingAddressId ? "Edit delivery details" : "Delivery details"}</h4></div><div className="address-form-heading-actions"><button type="button" className="address-change-type" onClick={() => { setShowAddressForm(false); setShowAddressTypePicker(true); }}>Change type</button><button type="button" onClick={() => { setShowAddressForm(false); setShowAddressTypePicker(false); setEditingAddressId(null); setAddressDraft(emptyAddress); }} aria-label="Cancel address edit"><X size={15} /></button></div></div>
               <label><span>Recipient name</span><input required minLength={2} maxLength={80} autoComplete="name" value={addressDraft.recipient} onChange={(event) => updateAddressField("recipient", event.currentTarget.value)} /></label>
               <label><span>Mobile number</span><input required type="tel" pattern="(?:\+?91[\s-]?)?[6-9][0-9]{9}" maxLength={20} autoComplete="tel" placeholder="10-digit mobile number" value={addressDraft.phone} onChange={(event) => updateAddressField("phone", event.currentTarget.value)} /></label>
               <label><span>Address</span><input required minLength={3} maxLength={120} autoComplete="address-line1" placeholder="House / flat, street, area" value={addressDraft.line1} onChange={(event) => updateAddressField("line1", event.currentTarget.value)} /></label>

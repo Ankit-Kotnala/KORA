@@ -18,6 +18,7 @@ export type UserDocument = {
 
 export type DeliveryAddressDocument = {
   id: string;
+  label?: "Home" | "Work" | "Other";
   recipient: string;
   phone: string;
   line1: string;
