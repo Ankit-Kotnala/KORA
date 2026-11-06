@@ -20,6 +20,7 @@ export function buildApp() {
   app.register(cors, {
     origin: env.FRONTEND_ORIGIN,
     credentials: true,
+    methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   });
 
   app.get("/health", async () => ({

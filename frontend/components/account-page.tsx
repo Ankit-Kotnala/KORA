@@ -1,0 +1,271 @@
+"use client";
+
+import { ArrowRight, Briefcase, Check, CircleX, FileText, Home, MapPin, Package, Pencil, Phone, Plus, RotateCcw, Truck, UserRound, X } from "lucide-react";
+import { type FormEvent, useEffect, useState } from "react";
+
+import { useAuth } from "@/components/auth-context";
+import { useStore } from "@/components/store-context";
+import { getAccountProfile, logOut, updateAccountProfile, type DeliveryAddress } from "@/lib/api";
+
+type AddressDraft = Omit<DeliveryAddress, "id">;
+type AccountView = "details" | "addresses" | "orders";
+
+const emptyAddress: AddressDraft = {
+  recipient: "",
+  label: "Home",
+  phone: "",
+  line1: "",
+  line2: "",
+  city: "",
+  state: "",
+  pincode: "",
+  landmark: "",
+  isDefault: false,
+};
+
+export default function AccountPage() {
+  const { user, setUser, authLoading, openAuthDialog } = useAuth();
+  const { showToast } = useStore();
+  const [accountLoading, setAccountLoading] = useState(false);
+  const [accountLoaded, setAccountLoaded] = useState(false);
+  const [accountReload, setAccountReload] = useState(0);
+  const [accountSaving, setAccountSaving] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [profileName, setProfileName] = useState(user?.name ?? "");
+  const [profilePhone, setProfilePhone] = useState(user?.phone ?? "");
+  const [accountView, setAccountView] = useState<AccountView>("details");
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [addresses, setAddresses] = useState<DeliveryAddress[]>([]);
+  const [showAddressTypePicker, setShowAddressTypePicker] = useState(false);
+  const [showAddressForm, setShowAddressForm] = useState(false);
+  const [editingAddressId, setEditingAddressId] = useState<string | null>(null);
+  const [addressDraft, setAddressDraft] = useState<AddressDraft>(emptyAddress);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const userId = user?.id;
+
+  useEffect(() => {
+    if (authLoading || !userId) return;
+    let active = true;
+    setAccountLoading(true);
+    setAccountLoaded(false);
+    getAccountProfile().then((profile) => {
+      if (!active) return;
+      setProfileName(profile.user.name);
+      setProfilePhone(profile.user.phone ?? "");
+      setAddresses(profile.addresses);
+      setUser(profile.user);
+      setAccountLoaded(true);
+      setError(null);
+    }).catch((loadError) => {
+      if (active) setError(loadError instanceof Error ? loadError.message : "We couldn’t load your account details.");
+    }).finally(() => {
+      if (active) setAccountLoading(false);
+    });
+    return () => { active = false; };
+  }, [authLoading, userId, accountReload, setUser]);
+
+  async function signOut() {
+    setSigningOut(true);
+    setError(null);
+    try {
+      await logOut();
+      setUser(null);
+      setNotice("You’ve been signed out.");
+      showToast("You’ve been signed out.");
+    } catch (signOutError) {
+      setError(signOutError instanceof Error ? signOutError.message : "We couldn’t sign you out. Please try again.");
+    } finally {
+      setSigningOut(false);
+    }
+  }
+
+  async function persistAccount(nextName: string, nextPhone: string, nextAddresses: DeliveryAddress[], successMessage: string) {
+    setAccountSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const updated = await updateAccountProfile({ name: nextName, phone: nextPhone, addresses: nextAddresses });
+      setProfileName(updated.user.name);
+      setProfilePhone(updated.user.phone ?? "");
+      setAddresses(updated.addresses);
+      setUser(updated.user);
+      setNotice(successMessage);
+      setEditingProfile(false);
+      setShowAddressTypePicker(false);
+      setShowAddressForm(false);
+      setEditingAddressId(null);
+      setAddressDraft(emptyAddress);
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "We couldn’t save your details. Please try again.");
+    } finally {
+      setAccountSaving(false);
+    }
+  }
+
+  function saveProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void persistAccount(profileName, profilePhone, addresses, "Your details are up to date.");
+  }
+
+  function cancelProfileEdit() {
+    setProfileName(user?.name ?? "");
+    setProfilePhone(user?.phone ?? "");
+    setEditingProfile(false);
+    setError(null);
+  }
+
+  function saveAddress(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const address: DeliveryAddress = {
+      id: editingAddressId ?? crypto.randomUUID(),
+      ...addressDraft,
+      isDefault: addresses.length === 0 || addressDraft.isDefault,
+    };
+    const nextAddresses = editingAddressId
+      ? addresses.map((saved) => saved.id === editingAddressId ? address : { ...saved, isDefault: address.isDefault ? false : saved.isDefault })
+      : [...addresses.map((saved) => ({ ...saved, isDefault: address.isDefault ? false : saved.isDefault })), address];
+    void persistAccount(profileName, profilePhone, nextAddresses, "Delivery address saved.");
+  }
+
+  function editAddress(address: DeliveryAddress) {
+    const { id, ...draft } = address;
+    setEditingAddressId(id);
+    setAddressDraft(draft);
+    setShowAddressTypePicker(false);
+    setShowAddressForm(true);
+    setNotice(null);
+    setError(null);
+  }
+
+  function removeAddress(id: string) {
+    const nextAddresses = addresses.filter((address) => address.id !== id);
+    if (nextAddresses.length > 0 && !nextAddresses.some((address) => address.isDefault)) nextAddresses[0] = { ...nextAddresses[0], isDefault: true };
+    void persistAccount(profileName, profilePhone, nextAddresses, "Delivery address removed.");
+  }
+
+  function makeDefaultAddress(id: string) {
+    const nextAddresses = addresses.map((address) => ({ ...address, isDefault: address.id === id }));
+    void persistAccount(profileName, profilePhone, nextAddresses, "Default delivery address updated.");
+  }
+
+  function updateAddressField(field: keyof AddressDraft, value: string | boolean) {
+    setAddressDraft((current) => ({ ...current, [field]: value }));
+  }
+
+  function beginAddingAddress() {
+    setEditingAddressId(null);
+    setAddressDraft({ ...emptyAddress, recipient: profileName, phone: profilePhone, isDefault: addresses.length === 0 });
+    setShowAddressForm(false);
+    setShowAddressTypePicker(true);
+    setNotice(null);
+    setError(null);
+  }
+
+  function chooseAddressType(label: DeliveryAddress["label"]) {
+    setAddressDraft((current) => ({ ...current, label }));
+    setShowAddressTypePicker(false);
+    setShowAddressForm(true);
+  }
+
+  const initials = (profileName.trim().split(/\s+/).map((part) => part[0]).join("").slice(0, 2) || "K").toUpperCase();
+
+  return <main className="account-page section-shell">
+    <div className="account-page-heading">
+      <div><p className="eyebrow">YOUR KORA / ACCOUNT</p><h1>Your account</h1></div>
+      <p>Personal details, delivery, and orders in one place.</p>
+    </div>
+    {notice && <p className="login-notice account-alert account-alert-success" role="status">{notice}</p>}
+    {error && <p className="form-error account-alert account-alert-error" role="alert">{error}</p>}
+
+    {authLoading ? <div className="account-loading-layout" role="status" aria-label="Loading your account">
+      <div className="account-loading-rail"><i /><i /><i /><i /></div>
+      <div className="account-loading-panel"><i /><i /><i /><i /><i /></div>
+      <span className="sr-only">Checking your account…</span>
+    </div> : !user ? <section className="account-guest-panel">
+      <span className="account-avatar" aria-hidden="true"><UserRound size={21} /></span>
+      <p className="eyebrow">YOUR KORA</p>
+      <h2>Good to have you here.</h2>
+      <p>Sign in to manage your personal details, delivery addresses, and orders.</p>
+      <button type="button" className="button-dark" onClick={() => openAuthDialog({ message: "Sign in to manage your KORA account." })}>Sign in to your account <ArrowRight size={15} /></button>
+    </section> : <div className="account-dashboard">
+      <aside className="account-sidebar">
+        <div className="account-identity">
+          <span className="account-avatar" aria-hidden="true">{initials}</span>
+          <strong>{profileName}</strong>
+          <span>{user.email}</span>
+        </div>
+        <nav className="account-navigation" aria-label="Account sections">
+          <button type="button" className={accountView === "details" ? "active" : ""} aria-pressed={accountView === "details"} onClick={() => setAccountView("details")}><UserRound size={16} /> Personal details</button>
+          <button type="button" className={accountView === "addresses" ? "active" : ""} aria-pressed={accountView === "addresses"} onClick={() => setAccountView("addresses")}><MapPin size={16} /> Addresses <span>{accountLoaded ? addresses.length : "—"}</span></button>
+          <button type="button" className={accountView === "orders" ? "active" : ""} aria-pressed={accountView === "orders"} onClick={() => setAccountView("orders")}><Package size={16} /> Orders</button>
+        </nav>
+        <div className="account-rail-footer"><span>Signed in to KORA</span><button type="button" className="account-signout" onClick={signOut} disabled={signingOut}>{signingOut ? "Signing out…" : "Sign out"}</button></div>
+      </aside>
+
+      <div className="account-main-panel">
+        {accountView === "addresses" && !accountLoaded ? <section className="account-view" aria-labelledby="account-addresses-heading">
+          <div className="account-content-heading"><div><p className="eyebrow">DELIVERY DETAILS</p><h3 id="account-addresses-heading">Saved addresses</h3><p>Your saved delivery locations.</p></div></div>
+          <div className="account-page-message" role="status">{error ? "Your addresses couldn’t be loaded." : "Loading your saved addresses…"}</div>
+          {error && <button type="button" className="button-light account-retry" onClick={() => setAccountReload((current) => current + 1)}>Try again</button>}
+        </section> : accountView === "details" ? <section className="account-view" aria-labelledby="account-profile-heading">
+          <div className="account-content-heading"><div><p className="eyebrow">YOUR PROFILE</p><h3 id="account-profile-heading">Personal details</h3><p>Keep your contact information current for delivery.</p></div>{!editingProfile && <button type="button" className="account-edit-profile" onClick={() => setEditingProfile(true)}><Pencil size={14} /> Edit</button>}</div>
+          {editingProfile ? <form className="account-form" onSubmit={saveProfile}>
+            <label><span>Full name</span><input required minLength={2} maxLength={80} autoComplete="name" value={profileName} onChange={(event) => setProfileName(event.currentTarget.value)} /></label>
+            <label><span>Mobile number</span><input required type="tel" pattern="(?:\+?91[\s-]?)?[6-9][0-9]{9}" maxLength={20} autoComplete="tel" placeholder="10-digit mobile number" title="Enter a valid 10-digit Indian mobile number. +91 is optional." value={profilePhone} onChange={(event) => setProfilePhone(event.currentTarget.value)} /></label>
+            <label><span>Email address</span><input type="email" value={user.email} readOnly disabled /></label>
+            <div className="account-form-actions"><button type="submit" className="button-dark" disabled={accountSaving}>{accountSaving ? "Saving…" : "Save changes"}<ArrowRight size={15} /></button><button type="button" className="account-cancel-edit" onClick={cancelProfileEdit}>Cancel</button></div>
+          </form> : <div className="profile-detail-list">
+            <div><span>Full name</span><strong>{profileName || "—"}</strong></div>
+            <div><span>Email address</span><strong>{user.email}</strong><small>Used to sign in to your account</small></div>
+            <div><span>Mobile number</span><strong>{profilePhone || "Add a mobile number"}</strong></div>
+          </div>}
+          <div className="account-profile-note"><Phone size={16} /><p>Your mobile number helps us reach you about delivery.</p></div>
+        </section> : accountView === "addresses" ? <section className="account-view" aria-labelledby="account-addresses-heading">
+          <div className="account-content-heading"><div><p className="eyebrow">DELIVERY DETAILS</p><h3 id="account-addresses-heading">Saved addresses</h3><p>Choose where your next KORA pair should go.</p></div><button type="button" className="account-add-address" disabled={addresses.length >= 10} title={addresses.length >= 10 ? "You can save up to 10 addresses." : undefined} onClick={beginAddingAddress}><Plus size={15} /> Add address</button></div>
+          {showAddressTypePicker && <div className="address-type-picker">
+            <div><p className="eyebrow">{editingAddressId ? "CHANGE ADDRESS TYPE" : "NEW DELIVERY ADDRESS"}</p><h4>Where should we save it?</h4></div>
+            <div className="address-type-options" role="group" aria-label="Choose an address type">
+              <button type="button" className="address-type-option" onClick={() => chooseAddressType("Home")}><Home size={19} /><span>Home</span></button>
+              <button type="button" className="address-type-option" onClick={() => chooseAddressType("Work")}><Briefcase size={19} /><span>Work</span></button>
+              <button type="button" className="address-type-option" onClick={() => chooseAddressType("Other")}><MapPin size={19} /><span>Other</span></button>
+            </div>
+            <button type="button" className="address-picker-cancel" onClick={() => { setShowAddressTypePicker(false); setShowAddressForm(Boolean(editingAddressId)); }}>Cancel</button>
+          </div>}
+          {addresses.length === 0 && !showAddressForm && !showAddressTypePicker && <div className="account-address-empty"><MapPin size={18} /><p>No delivery addresses yet.</p><span>Add one for a smoother delivery next time.</span></div>}
+          <div className="account-address-list">{addresses.map((address) => <article className="account-address-card" key={address.id}>
+            <div className="account-address-card-top"><div><strong>{address.recipient}</strong><span className="account-address-type-label">{address.label}</span>{address.isDefault && <span className="account-default-label"><Check size={12} /> Default</span>}</div><button type="button" className="account-edit-address" onClick={() => editAddress(address)} aria-label={`Edit address for ${address.recipient}`}><Pencil size={14} /></button></div>
+            <p>{address.line1}{address.line2 ? `, ${address.line2}` : ""}<br />{address.city}, {address.state} {address.pincode}{address.landmark ? <><br />Near {address.landmark}</> : null}</p>
+            <span className="account-address-phone">{address.phone}</span>
+            <div className="account-address-actions">{!address.isDefault && <button type="button" onClick={() => makeDefaultAddress(address.id)} disabled={accountSaving}>Make default</button>}<button type="button" onClick={() => removeAddress(address.id)} disabled={accountSaving}>Remove</button></div>
+          </article>)}</div>
+          {showAddressForm && <form className="address-form" onSubmit={saveAddress}>
+            <div className="address-form-heading"><div><p className="eyebrow">{addressDraft.label} ADDRESS</p><h4>{editingAddressId ? "Edit delivery details" : "Delivery details"}</h4></div><div className="address-form-heading-actions"><button type="button" className="address-change-type" onClick={() => { setShowAddressForm(false); setShowAddressTypePicker(true); }}>Change type</button><button type="button" onClick={() => { setShowAddressForm(false); setShowAddressTypePicker(false); setEditingAddressId(null); setAddressDraft(emptyAddress); }} aria-label="Cancel address edit"><X size={15} /></button></div></div>
+            <label><span>Recipient name</span><input required minLength={2} maxLength={80} autoComplete="name" value={addressDraft.recipient} onChange={(event) => updateAddressField("recipient", event.currentTarget.value)} /></label>
+            <label><span>Mobile number</span><input required type="tel" pattern="(?:\+?91[\s-]?)?[6-9][0-9]{9}" maxLength={20} autoComplete="tel" placeholder="10-digit mobile number" value={addressDraft.phone} onChange={(event) => updateAddressField("phone", event.currentTarget.value)} /></label>
+            <label><span>Address</span><input required minLength={3} maxLength={120} autoComplete="address-line1" placeholder="House / flat, street, area" value={addressDraft.line1} onChange={(event) => updateAddressField("line1", event.currentTarget.value)} /></label>
+            <label><span>Apartment, suite, etc. <small>Optional</small></span><input maxLength={120} autoComplete="address-line2" value={addressDraft.line2} onChange={(event) => updateAddressField("line2", event.currentTarget.value)} /></label>
+            <div className="address-form-row"><label><span>City</span><input required minLength={2} maxLength={60} autoComplete="address-level2" value={addressDraft.city} onChange={(event) => updateAddressField("city", event.currentTarget.value)} /></label><label><span>State</span><input required minLength={2} maxLength={60} autoComplete="address-level1" value={addressDraft.state} onChange={(event) => updateAddressField("state", event.currentTarget.value)} /></label></div>
+            <div className="address-form-row"><label><span>PIN code</span><input required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="postal-code" value={addressDraft.pincode} onChange={(event) => updateAddressField("pincode", event.currentTarget.value.replace(/\D/g, "").slice(0, 6))} /></label><label><span>Landmark <small>Optional</small></span><input maxLength={80} value={addressDraft.landmark} onChange={(event) => updateAddressField("landmark", event.currentTarget.value)} /></label></div>
+            <label className="address-default-toggle"><input type="checkbox" checked={addressDraft.isDefault} onChange={(event) => updateAddressField("isDefault", event.currentTarget.checked)} /><span>Use as my default delivery address</span></label>
+            <button type="submit" className="button-dark full-width" disabled={accountSaving}>{accountSaving ? "Saving address…" : editingAddressId ? "Save address" : "Add address"}<ArrowRight size={15} /></button>
+          </form>}
+        </section> : <section className="account-view account-orders-view" aria-labelledby="account-orders-heading">
+          <div className="account-content-heading"><div><p className="eyebrow">ORDERS &amp; AFTERCARE</p><h3 id="account-orders-heading">Your orders</h3><p>Purchases and the care around them, all in one place.</p></div></div>
+          <div className="orders-empty-state">
+            <span className="orders-coming-label">Coming with checkout</span>
+            <h4>Your order history will appear here.</h4>
+            <p>Order placement isn’t open yet. Once it is, you’ll be able to follow purchases and manage them from your KORA account.</p>
+          </div>
+          <div className="orders-service-list" aria-label="Order services available when checkout opens">
+            <div><span className="orders-service-icon"><Package size={15} /></span><div><strong>Order history</strong><p>Review your past and current purchases.</p></div></div>
+            <div><span className="orders-service-icon"><Truck size={15} /></span><div><strong>Tracking</strong><p>Follow delivery progress and updates.</p></div></div>
+            <div><span className="orders-service-icon"><FileText size={15} /></span><div><strong>Invoices</strong><p>Find and download your order invoices.</p></div></div>
+            <div><span className="orders-service-icon"><CircleX size={15} /></span><div><strong>Cancellations</strong><p>Manage eligible orders before dispatch.</p></div></div>
+            <div><span className="orders-service-icon"><RotateCcw size={15} /></span><div><strong>Returns</strong><p>Review return options and request help.</p></div></div>
+          </div>
+        </section>}
+      </div>
+    </div>}
+  </main>;
+}

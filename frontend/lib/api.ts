@@ -111,23 +111,33 @@ export async function requestCustomOrderQuote(input: {
 }
 
 async function requestAuth<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...init,
-    credentials: "include",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-      ...init.headers,
-    },
-  });
-
-  const payload = (await response.json()) as { data?: T; error?: { message?: string } };
-
-  if (!response.ok) {
-    throw new Error(payload.error?.message ?? "Something went wrong. Please try again.");
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      credentials: "include",
+      headers: {
+        Accept: "application/json",
+        ...(init.body !== undefined && init.body !== null ? { "Content-Type": "application/json" } : {}),
+        ...init.headers,
+      },
+    });
+  } catch {
+    throw new Error("We couldn’t reach KORA just now. Please try again in a moment.");
   }
 
-  return payload.data as T;
+  const payload = await response.json().catch(() => null) as {
+    data?: T;
+    error?: { message?: string } | string;
+    message?: string;
+  } | null;
+
+  if (!response.ok) {
+    const message = typeof payload?.error === "object" ? payload.error?.message : payload?.message;
+    throw new Error(message ?? "Something went wrong. Please try again.");
+  }
+
+  return payload?.data as T;
 }
 
 export async function getCurrentUser(): Promise<AuthUser | null> {

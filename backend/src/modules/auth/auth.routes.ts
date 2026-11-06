@@ -34,11 +34,6 @@ const loginSchema = z.object({
   password: passwordSchema,
 });
 
-const phoneSchema = z.string().trim().max(20).refine(
-  (value) => value === "" || indianMobilePattern.test(value),
-  "Enter a valid Indian mobile number.",
-);
-
 const deliveryAddressSchema = z.object({
   id: z.string().trim().min(1).max(80),
   label: z.enum(["Home", "Work", "Other"]).default("Other"),
@@ -55,7 +50,7 @@ const deliveryAddressSchema = z.object({
 
 const profileSchema = z.object({
   name: z.string().trim().min(2).max(80),
-  phone: phoneSchema,
+  phone: requiredPhoneSchema,
   addresses: z.array(deliveryAddressSchema).max(10),
 }).superRefine(({ addresses }, context) => {
   const ids = new Set<string>();

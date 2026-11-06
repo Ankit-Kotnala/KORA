@@ -90,6 +90,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const loadedUserId = useRef<string | null>(null);
   const loadRequest = useRef<{ userId: string; promise: Promise<AccountStore> } | null>(null);
   const loadGeneration = useRef(0);
+  const favoriteMutations = useRef(new Set<string>());
 
   const loadAccountStore = useCallback(async (userId: string) => {
     if (!authLoading && user?.id === userId) currentUserId.current = userId;
@@ -200,19 +201,34 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }
 
   async function toggleFavorite(productId: string) {
-    if (!user || !(await loadAccountStore(user.id))) return;
-    const saved = !favorites.includes(productId);
+    if (!user || favoriteMutations.current.has(productId)) return;
+    const userId = user.id;
+    favoriteMutations.current.add(productId);
+    let wasSaved: boolean | null = null;
     try {
-      await setAccountSavedItem(productId, saved);
-      if (currentUserId.current !== user.id) return;
+      if (!(await loadAccountStore(userId)) || currentUserId.current !== userId) return;
+      wasSaved = favorites.includes(productId);
+      const saved = !wasSaved;
       setPersistent((current) => ({
         ...current,
         favorites: saved
           ? current.favorites.includes(productId) ? current.favorites : [...current.favorites, productId]
           : current.favorites.filter((id) => id !== productId),
       }));
+      await setAccountSavedItem(productId, saved);
+      if (currentUserId.current === userId) setToast(saved ? "Saved for later." : "Removed from saved items.");
     } catch (error) {
+      if (currentUserId.current === userId && wasSaved !== null) {
+        setPersistent((current) => ({
+          ...current,
+          favorites: wasSaved
+            ? current.favorites.includes(productId) ? current.favorites : [...current.favorites, productId]
+            : current.favorites.filter((id) => id !== productId),
+        }));
+      }
       setToast(error instanceof Error ? error.message : "We couldn’t update your saved items. Please try again.");
+    } finally {
+      favoriteMutations.current.delete(productId);
     }
   }
 
