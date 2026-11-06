@@ -42,6 +42,7 @@ export type AuthUser = {
 
 export type DeliveryAddress = {
   id: string;
+  label: "Home" | "Work" | "Other";
   recipient: string;
   phone: string;
   line1: string;

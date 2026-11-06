@@ -41,6 +41,7 @@ const phoneSchema = z.string().trim().max(20).refine(
 
 const deliveryAddressSchema = z.object({
   id: z.string().trim().min(1).max(80),
+  label: z.enum(["Home", "Work", "Other"]).default("Other"),
   recipient: z.string().trim().min(2).max(80),
   phone: requiredPhoneSchema,
   line1: z.string().trim().min(3).max(120),
@@ -368,7 +369,8 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     try {
       const user = await getSessionUser(request, reply);
       if (!user) return authError(reply, "NOT_SIGNED_IN", "Please sign in to view your account.", 401);
-      return reply.send({ data: { user: publicUser(user), addresses: user.addresses ?? [] } });
+      const addresses = (user.addresses ?? []).map((address) => ({ ...address, label: address.label ?? "Other" as const }));
+      return reply.send({ data: { user: publicUser(user), addresses } });
     } catch (error) {
       app.log.error(error, "Account profile lookup failed");
       return authError(reply, "PROFILE_UNAVAILABLE", "We could not load your account right now.");
