@@ -32,7 +32,7 @@ export default function SiteShell({ children }: { children: ReactNode }) {
 function SiteFrame({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { user, authLoading, openAuthDialog } = useAuth();
-  const { showToast } = useStore();
+  const { bagOpen, showToast } = useStore();
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -69,6 +69,7 @@ function SiteFrame({ children }: { children: ReactNode }) {
   }, [pathname, authLoading, user, openAuthDialog, showToast]);
 
   return <>
+    <BrowserTabController bagOpen={bagOpen} />
     <SiteHeader />
     <AuthDialog />
     <StorefrontScrollControls />
@@ -76,6 +77,59 @@ function SiteFrame({ children }: { children: ReactNode }) {
     {children}
     {pathname !== "/login" && <SiteFooter />}
   </>;
+}
+
+function BrowserTabController({ bagOpen }: { bagOpen: boolean }) {
+  useEffect(() => {
+    if (!bagOpen) return;
+
+    const startingTitle = document.title;
+    const iconLink = document.querySelector<HTMLLinkElement>('link[rel~="icon"]');
+    const startingIcon = iconLink?.getAttribute("href");
+    const startingIconType = iconLink?.getAttribute("type");
+    let timeoutId: number | undefined;
+    let temporaryIcon: HTMLLinkElement | null = null;
+    const activeIcon = iconLink ?? (() => {
+      temporaryIcon = document.createElement("link");
+      temporaryIcon.rel = "icon";
+      temporaryIcon.type = "image/svg+xml";
+      document.head.appendChild(temporaryIcon);
+      return temporaryIcon;
+    })();
+
+    document.title = "Cart";
+
+    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      activeIcon.type = "image/svg+xml";
+      const positions = [16, 12, 8, 4, 0, -4, -8, -12, -16];
+      let frameIndex = 0;
+      const showNextFrame = () => {
+        activeIcon.href = cartFaviconFrame(positions[frameIndex]);
+        frameIndex = (frameIndex + 1) % positions.length;
+        timeoutId = window.setTimeout(showNextFrame, 280);
+      };
+      showNextFrame();
+    }
+
+    return () => {
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+      document.title = startingTitle;
+      if (temporaryIcon) temporaryIcon.remove();
+      else {
+        if (startingIcon === null || startingIcon === undefined) activeIcon.removeAttribute("href");
+        else activeIcon.setAttribute("href", startingIcon);
+        if (startingIconType === null || startingIconType === undefined) activeIcon.removeAttribute("type");
+        else activeIcon.setAttribute("type", startingIconType);
+      }
+    };
+  }, [bagOpen]);
+
+  return null;
+}
+
+function cartFaviconFrame(offset: number) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#f3f1eb"/><g transform="translate(${offset} 0)" fill="none" stroke="#101212" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4"><path d="M3 6h3l3 13h13l3-9H8"/><circle cx="11" cy="24" r="1.5" fill="#6178b7" stroke="#6178b7"/><circle cx="21" cy="24" r="1.5" fill="#6178b7" stroke="#6178b7"/><path d="M10 16h12" stroke="#6178b7"/></g></svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
 function SiteHeader() {
@@ -224,7 +278,9 @@ function SiteHeader() {
             {suggestions.length > 0 && <p className="header-search-suggestions-hint">Choose a pair or press Enter to search.</p>}
           </div>}
         </form>
-        <button type="button" className="header-icon" onClick={() => { setMobileMenuOpen(false); openAuthDialog(); }} aria-label={user ? "Open your account" : "Sign in to your account"} aria-haspopup="dialog" aria-expanded={authDialogOpen}><UserRound size={17} /></button>
+        {user
+          ? <Link href="/account" className="header-icon" prefetch onMouseEnter={() => router.prefetch("/account")} onFocus={() => router.prefetch("/account")} onClick={() => setMobileMenuOpen(false)} aria-label="Open your account"><UserRound size={17} /></Link>
+          : <button type="button" className="header-icon" onClick={() => { setMobileMenuOpen(false); openAuthDialog(); }} aria-label="Sign in to your account" aria-haspopup="dialog" aria-expanded={authDialogOpen}><UserRound size={17} /></button>}
         {user && <>
           <Link href="/saved" className="header-icon" aria-label={`Saved items (${favorites.length})`}><Heart size={17} /><span className="header-count">{favorites.length}</span></Link>
           <button type="button" className="header-icon bag-trigger" onClick={() => setBagOpen(true)} aria-label={`Open bag with ${cartCount} items`}><ShoppingBag size={17} /><span className="bag-trigger-count">{cartCount}</span></button>
@@ -271,7 +327,7 @@ function SiteFooter() {
       </div>
       <div className="footer-links"><span>Explore</span><Link href="/men">Men</Link><Link href="/women">Women</Link><Link href="/jeans">Jeans</Link><Link href="/trousers">Trousers</Link><Link href="/chinos">Chinos</Link><Link href="/shorts">Shorts</Link></div>
       <div className="footer-links"><span>Need a hand?</span><Link href="/fit-engine">Find your fit</Link>{supportEmail && <a href={`mailto:${supportEmail}`}>Contact us</a>}</div>
-      <div className="footer-links footer-account-links"><span>Your KORA</span><button type="button" onClick={() => openAuthDialog()}>{user ? "Your account" : "Sign in"}</button><Link href="/saved">Saved items</Link></div>
+      <div className="footer-links footer-account-links"><span>Your KORA</span>{user ? <Link href="/account">Your account</Link> : <button type="button" onClick={() => openAuthDialog()}>Sign in</button>}<Link href="/saved">Saved items</Link></div>
     </div>
     <div className="footer-bottom"><span>© 2026 KORA</span><span>Denim, made personal.</span><button type="button" className="footer-cookie-settings" onClick={() => window.dispatchEvent(new Event("kora:open-cookie-settings"))}>Cookie settings</button></div>
   </footer>;
