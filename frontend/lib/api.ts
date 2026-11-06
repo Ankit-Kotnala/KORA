@@ -111,15 +111,20 @@ export async function requestCustomOrderQuote(input: {
 }
 
 async function requestAuth<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...init,
-    credentials: "include",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-      ...init.headers,
-    },
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      credentials: "include",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        ...init.headers,
+      },
+    });
+  } catch {
+    throw new Error("We couldn’t reach KORA just now. Please try again in a moment.");
+  }
 
   const payload = (await response.json()) as { data?: T; error?: { message?: string } };
 

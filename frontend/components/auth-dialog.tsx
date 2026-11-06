@@ -47,6 +47,8 @@ function OpenAuthDialog() {
   const [accountSaving, setAccountSaving] = useState(false);
   const [profileName, setProfileName] = useState(user?.name ?? "");
   const [profilePhone, setProfilePhone] = useState(user?.phone ?? "");
+  const [accountView, setAccountView] = useState<"details" | "addresses">("details");
+  const [editingProfile, setEditingProfile] = useState(false);
   const [addresses, setAddresses] = useState<DeliveryAddress[]>([]);
   const [showAddressTypePicker, setShowAddressTypePicker] = useState(false);
   const [showAddressForm, setShowAddressForm] = useState(false);
@@ -155,6 +157,7 @@ function OpenAuthDialog() {
       setAddresses(updated.addresses);
       setUser(updated.user);
       setNotice(successMessage);
+      setEditingProfile(false);
       setShowAddressTypePicker(false);
       setShowAddressForm(false);
       setEditingAddressId(null);
@@ -169,6 +172,13 @@ function OpenAuthDialog() {
   function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void persistAccount(profileName, profilePhone, addresses, "Your details are up to date.");
+  }
+
+  function cancelProfileEdit() {
+    setProfileName(user?.name ?? "");
+    setProfilePhone(user?.phone ?? "");
+    setEditingProfile(false);
+    setError(null);
   }
 
   function saveAddress(event: FormEvent<HTMLFormElement>) {
@@ -239,58 +249,72 @@ function OpenAuthDialog() {
       </div>
 
       {user ? <section className="auth-dialog-body signed-in-state account-drawer-body">
-        <p className="eyebrow">Your KORA</p>
-        <h2 id="auth-dialog-title">Account &amp; delivery.</h2>
-        <p className="login-intro">Keep your details close for a smoother delivery next time.</p>
-        <div className="account-signed-in"><span>Signed in as</span><strong>{user.email}</strong></div>
-        {notice && <p className="login-notice" role="status">{notice}</p>}
-        {error && <p className="form-error" role="alert">{error}</p>}
-        {accountLoading ? <p className="account-loading" role="status">Loading your details…</p> : !accountLoaded ? <button type="button" className="button-light account-retry" onClick={() => setAccountReload((current) => current + 1)}>Try loading your account again</button> : <>
-          <section className="account-section" aria-labelledby="account-profile-heading">
-            <div className="account-section-heading"><div><p className="eyebrow">01 / Personal</p><h3 id="account-profile-heading">Your details</h3></div></div>
-            <form className="account-form" onSubmit={saveProfile}>
-              <label><span>Full name</span><input required minLength={2} maxLength={80} autoComplete="name" value={profileName} onChange={(event) => setProfileName(event.currentTarget.value)} /></label>
-              <label><span>Mobile number</span><input type="tel" pattern="(?:\+?91[\s-]?)?[6-9][0-9]{9}" maxLength={20} autoComplete="tel" placeholder="10-digit mobile number" value={profilePhone} onChange={(event) => setProfilePhone(event.currentTarget.value)} /></label>
-              <label><span>Email address</span><input type="email" value={user.email} readOnly disabled /></label>
-              <button type="submit" className="button-dark full-width" disabled={accountSaving}>{accountSaving ? "Saving details…" : "Save personal details"}<ArrowRight size={15} /></button>
-            </form>
-          </section>
-
-          <section className="account-section account-addresses" aria-labelledby="account-addresses-heading">
-            <div className="account-section-heading">
-              <div><p className="eyebrow">02 / Delivery</p><h3 id="account-addresses-heading">Saved addresses</h3></div>
-              <button type="button" className="account-add-address" disabled={addresses.length >= 10} title={addresses.length >= 10 ? "You can save up to 10 addresses." : undefined} onClick={beginAddingAddress}><Plus size={15} /> Add address</button>
+        <div className="account-page-heading">
+          <div><p className="eyebrow">YOUR KORA / ACCOUNT</p><h2 id="auth-dialog-title">Your account</h2></div>
+          <p>Personal details and delivery addresses, in one place.</p>
+        </div>
+        {notice && <p className="login-notice account-alert account-alert-success" role="status">{notice}</p>}
+        {error && <p className="form-error account-alert account-alert-error" role="alert">{error}</p>}
+        {accountLoading ? <p className="account-loading" role="status">Loading your details…</p> : !accountLoaded ? <button type="button" className="button-light account-retry" onClick={() => setAccountReload((current) => current + 1)}>Try loading your account again</button> : <div className="account-dashboard">
+          <aside className="account-sidebar">
+            <div className="account-identity">
+              <span className="account-avatar" aria-hidden="true">{(profileName.trim().split(/\s+/).map((part) => part[0]).join("").slice(0, 2) || "K").toUpperCase()}</span>
+              <strong>{profileName}</strong>
+              <span>{user.email}</span>
             </div>
-            {showAddressTypePicker && <div className="address-type-picker">
-              <div><p className="eyebrow">{editingAddressId ? "CHANGE ADDRESS TYPE" : "NEW DELIVERY ADDRESS"}</p><h4>Where should we save it?</h4></div>
-              <div className="address-type-options" role="group" aria-label="Choose an address type">
-                <button type="button" className="address-type-option" onClick={() => chooseAddressType("Home")}><Home size={19} /><span>Home</span></button>
-                <button type="button" className="address-type-option" onClick={() => chooseAddressType("Work")}><Briefcase size={19} /><span>Work</span></button>
-                <button type="button" className="address-type-option" onClick={() => chooseAddressType("Other")}><MapPin size={19} /><span>Other</span></button>
-              </div>
-              <button type="button" className="address-picker-cancel" onClick={() => { setShowAddressTypePicker(false); setShowAddressForm(Boolean(editingAddressId)); }}>Cancel</button>
-            </div>}
-            {addresses.length === 0 && !showAddressForm && !showAddressTypePicker && <div className="account-address-empty"><MapPin size={18} /><p>No delivery addresses yet.</p><span>Save a delivery address with your KORA account.</span></div>}
-            {addresses.map((address) => <article className="account-address-card" key={address.id}>
-              <div className="account-address-card-top"><div><strong>{address.recipient}</strong><span className="account-address-type-label">{address.label}</span>{address.isDefault && <span className="account-default-label"><Check size={12} /> Default</span>}</div><button type="button" className="account-edit-address" onClick={() => editAddress(address)} aria-label={`Edit address for ${address.recipient}`}><Pencil size={14} /></button></div>
-              <p>{address.line1}{address.line2 ? `, ${address.line2}` : ""}<br />{address.city}, {address.state} {address.pincode}{address.landmark ? <><br />Near {address.landmark}</> : null}</p>
-              <span className="account-address-phone">{address.phone}</span>
-              <div className="account-address-actions">{!address.isDefault && <button type="button" onClick={() => makeDefaultAddress(address.id)} disabled={accountSaving}>Make default</button>}<button type="button" onClick={() => removeAddress(address.id)} disabled={accountSaving}>Remove</button></div>
-            </article>)}
-            {showAddressForm && <form className="address-form" onSubmit={saveAddress}>
-              <div className="address-form-heading"><div><p className="eyebrow">{addressDraft.label} ADDRESS</p><h4>{editingAddressId ? "Edit delivery details" : "Delivery details"}</h4></div><div className="address-form-heading-actions"><button type="button" className="address-change-type" onClick={() => { setShowAddressForm(false); setShowAddressTypePicker(true); }}>Change type</button><button type="button" onClick={() => { setShowAddressForm(false); setShowAddressTypePicker(false); setEditingAddressId(null); setAddressDraft(emptyAddress); }} aria-label="Cancel address edit"><X size={15} /></button></div></div>
-              <label><span>Recipient name</span><input required minLength={2} maxLength={80} autoComplete="name" value={addressDraft.recipient} onChange={(event) => updateAddressField("recipient", event.currentTarget.value)} /></label>
-              <label><span>Mobile number</span><input required type="tel" pattern="(?:\+?91[\s-]?)?[6-9][0-9]{9}" maxLength={20} autoComplete="tel" placeholder="10-digit mobile number" value={addressDraft.phone} onChange={(event) => updateAddressField("phone", event.currentTarget.value)} /></label>
-              <label><span>Address</span><input required minLength={3} maxLength={120} autoComplete="address-line1" placeholder="House / flat, street, area" value={addressDraft.line1} onChange={(event) => updateAddressField("line1", event.currentTarget.value)} /></label>
-              <label><span>Apartment, suite, etc. <small>Optional</small></span><input maxLength={120} autoComplete="address-line2" value={addressDraft.line2} onChange={(event) => updateAddressField("line2", event.currentTarget.value)} /></label>
-              <div className="address-form-row"><label><span>City</span><input required minLength={2} maxLength={60} autoComplete="address-level2" value={addressDraft.city} onChange={(event) => updateAddressField("city", event.currentTarget.value)} /></label><label><span>State</span><input required minLength={2} maxLength={60} autoComplete="address-level1" value={addressDraft.state} onChange={(event) => updateAddressField("state", event.currentTarget.value)} /></label></div>
-              <div className="address-form-row"><label><span>PIN code</span><input required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="postal-code" value={addressDraft.pincode} onChange={(event) => updateAddressField("pincode", event.currentTarget.value.replace(/\D/g, "").slice(0, 6))} /></label><label><span>Landmark <small>Optional</small></span><input maxLength={80} value={addressDraft.landmark} onChange={(event) => updateAddressField("landmark", event.currentTarget.value)} /></label></div>
-              <label className="address-default-toggle"><input type="checkbox" checked={addressDraft.isDefault} onChange={(event) => updateAddressField("isDefault", event.currentTarget.checked)} /><span>Use as my default delivery address</span></label>
-              <button type="submit" className="button-dark full-width" disabled={accountSaving}>{accountSaving ? "Saving address…" : editingAddressId ? "Save address" : "Add address"}<ArrowRight size={15} /></button>
-            </form>}
-          </section>
-        </>}
-        <button type="button" className="login-signout account-signout" onClick={signOut} disabled={loading}>{loading ? "Signing out…" : "Sign out"}</button>
+            <nav className="account-navigation" aria-label="Account sections">
+              <button type="button" className={accountView === "details" ? "active" : ""} aria-pressed={accountView === "details"} onClick={() => setAccountView("details")}><UserRound size={16} /> Personal details</button>
+              <button type="button" className={accountView === "addresses" ? "active" : ""} aria-pressed={accountView === "addresses"} onClick={() => setAccountView("addresses")}><MapPin size={16} /> Addresses <span>{addresses.length}</span></button>
+            </nav>
+            <div className="account-rail-footer"><span>Signed in to KORA</span><button type="button" className="account-signout" onClick={signOut} disabled={loading}>{loading ? "Signing out…" : "Sign out"}</button></div>
+          </aside>
+
+          <div className="account-main-panel">
+            {accountView === "details" ? <section className="account-view" aria-labelledby="account-profile-heading">
+              <div className="account-content-heading"><div><p className="eyebrow">YOUR PROFILE</p><h3 id="account-profile-heading">Personal details</h3><p>Keep your contact information current for delivery.</p></div>{!editingProfile && <button type="button" className="account-edit-profile" onClick={() => setEditingProfile(true)}><Pencil size={14} /> Edit</button>}</div>
+              {editingProfile ? <form className="account-form" onSubmit={saveProfile}>
+                <label><span>Full name</span><input required minLength={2} maxLength={80} autoComplete="name" value={profileName} onChange={(event) => setProfileName(event.currentTarget.value)} /></label>
+                <label><span>Mobile number</span><input required type="tel" pattern="(?:\+?91[\s-]?)?[6-9][0-9]{9}" maxLength={20} autoComplete="tel" placeholder="10-digit mobile number" title="Enter a valid 10-digit Indian mobile number. +91 is optional." value={profilePhone} onChange={(event) => setProfilePhone(event.currentTarget.value)} /></label>
+                <label><span>Email address</span><input type="email" value={user.email} readOnly disabled /></label>
+                <div className="account-form-actions"><button type="submit" className="button-dark" disabled={accountSaving}>{accountSaving ? "Saving…" : "Save changes"}<ArrowRight size={15} /></button><button type="button" className="account-cancel-edit" onClick={cancelProfileEdit}>Cancel</button></div>
+              </form> : <div className="profile-detail-list">
+                <div><span>Full name</span><strong>{profileName || "—"}</strong></div>
+                <div><span>Email address</span><strong>{user.email}</strong><small>Used to sign in to your account</small></div>
+                <div><span>Mobile number</span><strong>{profilePhone || "Add a mobile number"}</strong></div>
+              </div>}
+              <div className="account-profile-note"><Phone size={16} /><p>Your mobile number helps us reach you about delivery.</p></div>
+            </section> : <section className="account-view" aria-labelledby="account-addresses-heading">
+              <div className="account-content-heading"><div><p className="eyebrow">DELIVERY DETAILS</p><h3 id="account-addresses-heading">Saved addresses</h3><p>Choose where your next KORA pair should go.</p></div><button type="button" className="account-add-address" disabled={addresses.length >= 10} title={addresses.length >= 10 ? "You can save up to 10 addresses." : undefined} onClick={beginAddingAddress}><Plus size={15} /> Add address</button></div>
+              {showAddressTypePicker && <div className="address-type-picker">
+                <div><p className="eyebrow">{editingAddressId ? "CHANGE ADDRESS TYPE" : "NEW DELIVERY ADDRESS"}</p><h4>Where should we save it?</h4></div>
+                <div className="address-type-options" role="group" aria-label="Choose an address type">
+                  <button type="button" className="address-type-option" onClick={() => chooseAddressType("Home")}><Home size={19} /><span>Home</span></button>
+                  <button type="button" className="address-type-option" onClick={() => chooseAddressType("Work")}><Briefcase size={19} /><span>Work</span></button>
+                  <button type="button" className="address-type-option" onClick={() => chooseAddressType("Other")}><MapPin size={19} /><span>Other</span></button>
+                </div>
+                <button type="button" className="address-picker-cancel" onClick={() => { setShowAddressTypePicker(false); setShowAddressForm(Boolean(editingAddressId)); }}>Cancel</button>
+              </div>}
+              {addresses.length === 0 && !showAddressForm && !showAddressTypePicker && <div className="account-address-empty"><MapPin size={18} /><p>No delivery addresses yet.</p><span>Add one for a smoother delivery next time.</span></div>}
+              <div className="account-address-list">{addresses.map((address) => <article className="account-address-card" key={address.id}>
+                <div className="account-address-card-top"><div><strong>{address.recipient}</strong><span className="account-address-type-label">{address.label}</span>{address.isDefault && <span className="account-default-label"><Check size={12} /> Default</span>}</div><button type="button" className="account-edit-address" onClick={() => editAddress(address)} aria-label={`Edit address for ${address.recipient}`}><Pencil size={14} /></button></div>
+                <p>{address.line1}{address.line2 ? `, ${address.line2}` : ""}<br />{address.city}, {address.state} {address.pincode}{address.landmark ? <><br />Near {address.landmark}</> : null}</p>
+                <span className="account-address-phone">{address.phone}</span>
+                <div className="account-address-actions">{!address.isDefault && <button type="button" onClick={() => makeDefaultAddress(address.id)} disabled={accountSaving}>Make default</button>}<button type="button" onClick={() => removeAddress(address.id)} disabled={accountSaving}>Remove</button></div>
+              </article>)}</div>
+              {showAddressForm && <form className="address-form" onSubmit={saveAddress}>
+                <div className="address-form-heading"><div><p className="eyebrow">{addressDraft.label} ADDRESS</p><h4>{editingAddressId ? "Edit delivery details" : "Delivery details"}</h4></div><div className="address-form-heading-actions"><button type="button" className="address-change-type" onClick={() => { setShowAddressForm(false); setShowAddressTypePicker(true); }}>Change type</button><button type="button" onClick={() => { setShowAddressForm(false); setShowAddressTypePicker(false); setEditingAddressId(null); setAddressDraft(emptyAddress); }} aria-label="Cancel address edit"><X size={15} /></button></div></div>
+                <label><span>Recipient name</span><input required minLength={2} maxLength={80} autoComplete="name" value={addressDraft.recipient} onChange={(event) => updateAddressField("recipient", event.currentTarget.value)} /></label>
+                <label><span>Mobile number</span><input required type="tel" pattern="(?:\+?91[\s-]?)?[6-9][0-9]{9}" maxLength={20} autoComplete="tel" placeholder="10-digit mobile number" value={addressDraft.phone} onChange={(event) => updateAddressField("phone", event.currentTarget.value)} /></label>
+                <label><span>Address</span><input required minLength={3} maxLength={120} autoComplete="address-line1" placeholder="House / flat, street, area" value={addressDraft.line1} onChange={(event) => updateAddressField("line1", event.currentTarget.value)} /></label>
+                <label><span>Apartment, suite, etc. <small>Optional</small></span><input maxLength={120} autoComplete="address-line2" value={addressDraft.line2} onChange={(event) => updateAddressField("line2", event.currentTarget.value)} /></label>
+                <div className="address-form-row"><label><span>City</span><input required minLength={2} maxLength={60} autoComplete="address-level2" value={addressDraft.city} onChange={(event) => updateAddressField("city", event.currentTarget.value)} /></label><label><span>State</span><input required minLength={2} maxLength={60} autoComplete="address-level1" value={addressDraft.state} onChange={(event) => updateAddressField("state", event.currentTarget.value)} /></label></div>
+                <div className="address-form-row"><label><span>PIN code</span><input required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="postal-code" value={addressDraft.pincode} onChange={(event) => updateAddressField("pincode", event.currentTarget.value.replace(/\D/g, "").slice(0, 6))} /></label><label><span>Landmark <small>Optional</small></span><input maxLength={80} value={addressDraft.landmark} onChange={(event) => updateAddressField("landmark", event.currentTarget.value)} /></label></div>
+                <label className="address-default-toggle"><input type="checkbox" checked={addressDraft.isDefault} onChange={(event) => updateAddressField("isDefault", event.currentTarget.checked)} /><span>Use as my default delivery address</span></label>
+                <button type="submit" className="button-dark full-width" disabled={accountSaving}>{accountSaving ? "Saving address…" : editingAddressId ? "Save address" : "Add address"}<ArrowRight size={15} /></button>
+              </form>}
+            </section>}
+          </div>
+        </div>}
       </section> : authLoading ? <section className="auth-dialog-body">
         <p className="eyebrow">Your account</p>
         <h2 id="auth-dialog-title">Checking your account…</h2>
