@@ -239,7 +239,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     favorites,
     storeLoading: authLoading || (Boolean(user) && storeOwner !== user?.id && !storeError) || storeLoading,
     storeError,
-    retryStore: () => { if (user) void loadAccountStore(user.id); },
+    retryStore: () => {
+      if (!user) return;
+      loadedUserId.current = null;
+      void loadAccountStore(user.id);
+    },
     addToBag,
     changeQuantity,
     isFavorite: (productId) => favorites.includes(productId),

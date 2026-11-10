@@ -243,10 +243,55 @@ export type CheckoutEstimate = {
   taxIncluded: boolean;
   totalPaise: number;
   currency: "INR";
+  previewOnly?: boolean;
+};
+
+export type CheckoutAddress = Omit<DeliveryAddress, "id" | "isDefault">;
+export type CheckoutOrder = {
+  id: string;
+  orderNumber: string;
+  status: "pending_payment" | "test_paid" | "paid" | "payment_failed" | "stock_review";
+  paymentStatus: "pending" | "test_captured" | "captured" | "failed";
+  paymentMode: "test";
+  items: CheckoutEstimate["items"];
+  address: DeliveryAddress;
+  subtotalPaise: number;
+  shippingPaise: number;
+  taxPaise: number;
+  taxIncluded: boolean;
+  totalPaise: number;
+  currency: "INR";
+  createdAt: string;
+};
+
+export type RazorpayCheckoutOrder = {
+  orderId: string;
+  orderNumber: string;
+  razorpayOrderId: string;
+  amountPaise: number;
+  currency: "INR";
+  keyId: string;
+  customer: { name: string; email: string; contact: string };
 };
 
 export function getCheckoutEstimate(pincode: string) {
   return requestAuth<CheckoutEstimate>("/api/v1/checkout/estimate", { method: "POST", body: JSON.stringify({ pincode }) });
+}
+
+export function createCheckoutOrder(address: CheckoutAddress) {
+  return requestAuth<RazorpayCheckoutOrder>("/api/v1/checkout/orders", { method: "POST", body: JSON.stringify({ address }) });
+}
+
+export function verifyCheckoutPayment(input: { orderId: string; razorpayPaymentId: string; razorpaySignature: string }) {
+  return requestAuth<{ order: CheckoutOrder; message?: string }>("/api/v1/checkout/verify", { method: "POST", body: JSON.stringify(input) });
+}
+
+export function markCheckoutPaymentFailed(orderId: string) {
+  return requestAuth<{ updated: boolean }>("/api/v1/checkout/payment-failed", { method: "POST", body: JSON.stringify({ orderId }) });
+}
+
+export function getAccountOrders() {
+  return requestAuth<{ orders: CheckoutOrder[] }>("/api/v1/checkout/orders", { method: "GET" });
 }
 
 export type OperationsProduct = {
