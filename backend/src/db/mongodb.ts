@@ -78,6 +78,27 @@ export type CustomFitQuoteDocument = {
   expiresAt: Date;
 };
 
+export type CustomerOrderDocument = {
+  _id?: ObjectId;
+  orderNumber: string;
+  userId: ObjectId;
+  status: "pending_payment" | "test_paid" | "paid" | "payment_failed" | "stock_review";
+  paymentStatus: "pending" | "test_captured" | "captured" | "failed";
+  paymentProvider: "razorpay";
+  razorpayOrderId: string;
+  razorpayPaymentId?: string;
+  items: { productId: string; name: string; size: string; quantity: number; unitPricePaise: number }[];
+  address: DeliveryAddressDocument;
+  subtotalPaise: number;
+  shippingPaise: number;
+  taxPaise: number;
+  taxIncluded: boolean;
+  totalPaise: number;
+  currency: "INR";
+  createdAt: Date;
+  updatedAt: Date;
+};
+
 export type OperationsProductDocument = {
   _id?: ObjectId;
   productId: string;
@@ -146,11 +167,19 @@ export async function getMongoDatabase() {
       customFitQuotesCollection(database).createIndex({ userId: 1, createdAt: -1 }),
       operationsProductsCollection(database).createIndex({ productId: 1 }, { unique: true }),
       operationsDiscountsCollection(database).createIndex({ code: 1 }, { unique: true }),
+      customerOrdersCollection(database).createIndex({ userId: 1, createdAt: -1 }),
+      customerOrdersCollection(database).createIndex({ razorpayOrderId: 1 }, { unique: true }),
+      customerOrdersCollection(database).createIndex({ orderNumber: 1 }, { unique: true }),
     ]);
     indexesReady = true;
   }
 
   return database;
+}
+
+export function getMongoClient() {
+  if (!client) throw new Error("MongoDB client is not connected.");
+  return client;
 }
 
 export function usersCollection(db: Db): Collection<UserDocument> {
@@ -175,6 +204,10 @@ export function newsletterSignupsCollection(db: Db): Collection<NewsletterSignup
 
 export function customFitQuotesCollection(db: Db): Collection<CustomFitQuoteDocument> {
   return db.collection<CustomFitQuoteDocument>("custom_fit_quotes");
+}
+
+export function customerOrdersCollection(db: Db): Collection<CustomerOrderDocument> {
+  return db.collection<CustomerOrderDocument>("orders");
 }
 
 export function operationsProductsCollection(db: Db): Collection<OperationsProductDocument> {

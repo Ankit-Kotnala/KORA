@@ -1,11 +1,12 @@
 "use client";
 
-import { ArrowRight, Briefcase, Check, CircleX, FileText, Home, MapPin, Package, Pencil, Phone, Plus, RotateCcw, Truck, UserRound, X } from "lucide-react";
+import { ArrowRight, Briefcase, Check, Home, MapPin, Package, Pencil, Phone, Plus, UserRound, X } from "lucide-react";
+import Link from "next/link";
 import { type FormEvent, useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth-context";
 import { useStore } from "@/components/store-context";
-import { getAccountProfile, logOut, updateAccountProfile, type DeliveryAddress } from "@/lib/api";
+import { getAccountOrders, getAccountProfile, logOut, updateAccountProfile, type CheckoutOrder, type DeliveryAddress } from "@/lib/api";
 
 type AddressDraft = Omit<DeliveryAddress, "id">;
 type AccountView = "details" | "addresses" | "orders";
@@ -26,7 +27,6 @@ const emptyAddress: AddressDraft = {
 export default function AccountPage() {
   const { user, setUser, authLoading, openAuthDialog } = useAuth();
   const { showToast } = useStore();
-  const [accountLoading, setAccountLoading] = useState(false);
   const [accountLoaded, setAccountLoaded] = useState(false);
   const [accountReload, setAccountReload] = useState(0);
   const [accountSaving, setAccountSaving] = useState(false);
@@ -42,13 +42,15 @@ export default function AccountPage() {
   const [addressDraft, setAddressDraft] = useState<AddressDraft>(emptyAddress);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [orders, setOrders] = useState<CheckoutOrder[]>([]);
+  const [ordersLoading, setOrdersLoading] = useState(false);
+  const [ordersError, setOrdersError] = useState<string | null>(null);
+  const [ordersReload, setOrdersReload] = useState(0);
   const userId = user?.id;
 
   useEffect(() => {
     if (authLoading || !userId) return;
     let active = true;
-    setAccountLoading(true);
-    setAccountLoaded(false);
     getAccountProfile().then((profile) => {
       if (!active) return;
       setProfileName(profile.user.name);
@@ -59,11 +61,25 @@ export default function AccountPage() {
       setError(null);
     }).catch((loadError) => {
       if (active) setError(loadError instanceof Error ? loadError.message : "We couldn’t load your account details.");
-    }).finally(() => {
-      if (active) setAccountLoading(false);
     });
     return () => { active = false; };
   }, [authLoading, userId, accountReload, setUser]);
+
+  useEffect(() => {
+    if (authLoading || !userId || accountView !== "orders") return;
+    let active = true;
+    getAccountOrders().then((result) => {
+      if (active) { setOrders(result.orders); setOrdersError(null); }
+    }).catch((loadError) => {
+      if (active) setOrdersError(loadError instanceof Error ? loadError.message : "We couldn’t load your orders.");
+    }).finally(() => { if (active) setOrdersLoading(false); });
+    return () => { active = false; };
+  }, [authLoading, userId, accountView, ordersReload]);
+
+  function showOrders() {
+    setOrdersLoading(true);
+    setAccountView("orders");
+  }
 
   async function signOut() {
     setSigningOut(true);
@@ -198,7 +214,7 @@ export default function AccountPage() {
         <nav className="account-navigation" aria-label="Account sections">
           <button type="button" className={accountView === "details" ? "active" : ""} aria-pressed={accountView === "details"} onClick={() => setAccountView("details")}><UserRound size={16} /> Personal details</button>
           <button type="button" className={accountView === "addresses" ? "active" : ""} aria-pressed={accountView === "addresses"} onClick={() => setAccountView("addresses")}><MapPin size={16} /> Addresses <span>{accountLoaded ? addresses.length : "—"}</span></button>
-          <button type="button" className={accountView === "orders" ? "active" : ""} aria-pressed={accountView === "orders"} onClick={() => setAccountView("orders")}><Package size={16} /> Orders</button>
+          <button type="button" className={accountView === "orders" ? "active" : ""} aria-pressed={accountView === "orders"} onClick={showOrders}><Package size={16} /> Orders</button>
         </nav>
         <div className="account-rail-footer"><span>Signed in to KORA</span><button type="button" className="account-signout" onClick={signOut} disabled={signingOut}>{signingOut ? "Signing out…" : "Sign out"}</button></div>
       </aside>
@@ -252,18 +268,7 @@ export default function AccountPage() {
           </form>}
         </section> : <section className="account-view account-orders-view" aria-labelledby="account-orders-heading">
           <div className="account-content-heading"><div><p className="eyebrow">ORDERS &amp; AFTERCARE</p><h3 id="account-orders-heading">Your orders</h3><p>Purchases and the care around them, all in one place.</p></div></div>
-          <div className="orders-empty-state">
-            <span className="orders-coming-label">Coming with checkout</span>
-            <h4>Your order history will appear here.</h4>
-            <p>Order placement isn’t open yet. Once it is, you’ll be able to follow purchases and manage them from your KORA account.</p>
-          </div>
-          <div className="orders-service-list" aria-label="Order services available when checkout opens">
-            <div><span className="orders-service-icon"><Package size={15} /></span><div><strong>Order history</strong><p>Review your past and current purchases.</p></div></div>
-            <div><span className="orders-service-icon"><Truck size={15} /></span><div><strong>Tracking</strong><p>Follow delivery progress and updates.</p></div></div>
-            <div><span className="orders-service-icon"><FileText size={15} /></span><div><strong>Invoices</strong><p>Find and download your order invoices.</p></div></div>
-            <div><span className="orders-service-icon"><CircleX size={15} /></span><div><strong>Cancellations</strong><p>Manage eligible orders before dispatch.</p></div></div>
-            <div><span className="orders-service-icon"><RotateCcw size={15} /></span><div><strong>Returns</strong><p>Review return options and request help.</p></div></div>
-          </div>
+          {ordersLoading ? <div className="account-page-message" role="status">Loading your orders…</div> : ordersError ? <div className="account-page-message"><p>{ordersError}</p><button type="button" className="text-link" onClick={() => { setOrdersLoading(true); setOrdersReload((value) => value + 1); }}>Try again</button></div> : orders.length === 0 ? <div className="orders-empty-state"><span className="orders-coming-label">YOUR KORA / ORDERS</span><h4>Your first order will feel right at home.</h4><p>Once you place an order, its payment and delivery details will be kept here.</p><Link href="/jeans" className="button-dark">Explore the collection <ArrowRight size={15} /></Link></div> : <div className="customer-order-list">{orders.map((order) => <article className="customer-order-card" key={order.id}><header><div><span className="orders-coming-label">{order.orderNumber}</span><small>{new Intl.DateTimeFormat("en-IN", { dateStyle: "medium" }).format(new Date(order.createdAt))}</small></div><strong className={`customer-order-status status-${order.status}`}>{order.status === "test_paid" ? "Test payment · not a real order" : order.status === "paid" ? "Confirmed" : order.status === "stock_review" ? "Being reviewed" : order.status === "payment_failed" ? "Payment not completed" : "Payment pending"}</strong></header><div className="customer-order-items">{order.items.map((item) => <div key={`${item.productId}-${item.size}`}><span>{item.name}<small>Size {item.size} · Qty {item.quantity}</small></span><strong>{new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(item.unitPricePaise * item.quantity / 100)}</strong></div>)}</div><footer><span>Delivering to {order.address.recipient}, {order.address.city} · {order.address.pincode}</span><strong>{new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(order.totalPaise / 100)}</strong></footer></article>)}</div>}
         </section>}
       </div>
     </div>}

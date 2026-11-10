@@ -49,6 +49,10 @@ export async function fetchRazorpayTestPayment(paymentId: string) {
   return providerPaymentSchema.parse(await razorpayRequest(`/payments/${paymentId}`));
 }
 
+export function getRazorpayTestKeyId() {
+  return testCredentials().id;
+}
+
 // expectedOrderId must come from the server's order record, not the browser.
 export function verifyRazorpayCheckoutSignature(expectedOrderId: string, paymentId: string, signature: string) {
   const { secret } = testCredentials();
