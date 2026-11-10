@@ -1,6 +1,0 @@
-node_modules
-.next
-.next-dev
-.env*
-.git
-*.log
