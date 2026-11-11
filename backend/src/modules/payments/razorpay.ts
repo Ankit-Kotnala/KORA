@@ -12,6 +12,10 @@ function testCredentials() {
   return { id: env.RAZORPAY_KEY_ID, secret: env.RAZORPAY_KEY_SECRET };
 }
 
+export function hasRazorpayTestCredentials() {
+  return Boolean(env.RAZORPAY_KEY_ID?.startsWith("rzp_test_") && env.RAZORPAY_KEY_SECRET);
+}
+
 function matchesSignature(expected: Buffer, provided: string) {
   if (!/^[a-fA-F0-9]{64}$/.test(provided)) return false;
   const received = Buffer.from(provided, "hex");
