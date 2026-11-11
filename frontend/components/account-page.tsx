@@ -195,6 +195,7 @@ export default function AccountPage() {
   }
 
   function beginAddingAddress() {
+    setAccountView("addresses");
     setEditingAddressId(null);
     setAddressDraft({ ...emptyAddress, recipient: profileName, phone: profilePhone, isDefault: addresses.length === 0 });
     setShowAddressForm(false);
@@ -211,19 +212,27 @@ export default function AccountPage() {
 
   const initials = (profileName.trim().split(/\s+/).map((part) => part[0]).join("").slice(0, 2) || "K").toUpperCase();
   const favoriteProducts = favorites.map((id) => storeProducts.find((product) => product.id === id)).filter((product) => product !== undefined).slice(0, 3);
+  const primaryAddress = addresses.find((address) => address.isDefault) ?? addresses[0];
   const formatMoney = (paise: number) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(paise / 100);
 
+  const activeOrder = orders[0];
+  const activeOrderItem = activeOrder?.items[0];
+  const activeOrderProduct = activeOrderItem ? storeProducts.find((product) => product.id === activeOrderItem.productId) : undefined;
+
   return <main className="account-page section-shell">
-    <div className="account-page-heading">
-      <div><p className="eyebrow">YOUR KORA / ACCOUNT</p><h1>Your account</h1></div>
-      <p>Personal details, delivery, and orders in one place.</p>
+    <div className={`account-page-heading ${user ? "is-signed-in" : "is-guest"}`}>
+      {user && <div className="account-heading-person">
+        <span className="account-avatar" aria-hidden="true">{initials}</span>
+        <div><strong>{profileName || user.name}</strong><span>{user.email}</span></div>
+        <button type="button" className="account-signout" onClick={signOut} disabled={signingOut}>{signingOut ? "Signing out…" : "Sign out"}</button>
+      </div>}
+      <div className="account-heading-copy"><p className="eyebrow">YOUR KORA ACCOUNT</p><h1>My account</h1><p>Manage your orders, addresses, profile and wishlist.</p></div>
     </div>
     {notice && <p className="login-notice account-alert account-alert-success" role="status">{notice}</p>}
     {error && <p className="form-error account-alert account-alert-error" role="alert">{error}</p>}
 
     {authLoading ? <div className="account-loading-layout" role="status" aria-label="Loading your account">
-      <div className="account-loading-rail"><i /><i /><i /><i /></div>
-      <div className="account-loading-panel"><i /><i /><i /><i /><i /></div>
+      <div className="account-loading-person"><i /><i /><i /></div><div className="account-loading-tabs"><i /><i /><i /><i /></div><div className="account-loading-cards"><i /><i /><i /></div>
       <span className="sr-only">Checking your account…</span>
     </div> : !user ? <section className="account-guest-panel">
       <span className="account-avatar" aria-hidden="true"><UserRound size={21} /></span>
@@ -232,22 +241,43 @@ export default function AccountPage() {
       <p>Sign in to manage your personal details, delivery addresses, and orders.</p>
       <button type="button" className="button-dark" onClick={() => openAuthDialog({ message: "Sign in to manage your KORA account." })}>Sign in to your account <ArrowRight size={15} /></button>
     </section> : <div className="account-dashboard">
-      <aside className="account-sidebar">
-        <div className="account-identity">
-          <span className="account-avatar" aria-hidden="true">{initials}</span>
-          <strong>{profileName}</strong>
-          <span>{user.email}</span>
-        </div>
-        <nav className="account-navigation" aria-label="Account sections">
-          <button type="button" className={accountView === "details" ? "active" : ""} aria-pressed={accountView === "details"} onClick={() => setAccountView("details")}><UserRound size={16} /> Personal details</button>
-          <button type="button" className={accountView === "addresses" ? "active" : ""} aria-pressed={accountView === "addresses"} onClick={() => setAccountView("addresses")}><MapPin size={16} /> Addresses <span>{accountLoaded ? addresses.length : "—"}</span></button>
-          <button type="button" className={accountView === "orders" ? "active" : ""} aria-pressed={accountView === "orders"} onClick={showOrders}><Package size={16} /> Orders</button>
-        </nav>
-        <div className="account-rail-footer"><span>Signed in to KORA</span><button type="button" className="account-signout" onClick={signOut} disabled={signingOut}>{signingOut ? "Signing out…" : "Sign out"}</button></div>
-      </aside>
+      <nav className="account-navigation account-tabs" aria-label="Account sections" role="tablist">
+        <button type="button" role="tab" aria-selected={accountView === "overview"} className={accountView === "overview" ? "active" : ""} onClick={() => setAccountView("overview")}><Home size={17} /> Overview</button>
+        <button type="button" role="tab" aria-selected={accountView === "orders"} className={accountView === "orders" ? "active" : ""} onClick={showOrders}><Package size={17} /> Orders</button>
+        <button type="button" role="tab" aria-selected={accountView === "addresses"} className={accountView === "addresses" ? "active" : ""} onClick={() => setAccountView("addresses")}><MapPin size={17} /> Addresses <span>{accountLoaded ? addresses.length : "—"}</span></button>
+        <button type="button" role="tab" aria-selected={accountView === "details"} className={accountView === "details" ? "active" : ""} onClick={() => setAccountView("details")}><UserRound size={17} /> Profile</button>
+      </nav>
 
-      <div className="account-main-panel">
-        {accountView === "addresses" && !accountLoaded ? <section className="account-view" aria-labelledby="account-addresses-heading">
+      <div className="account-main-panel" role="tabpanel">
+        {accountView === "overview" ? <section className="account-overview" aria-label="Account overview">
+          <div className="account-overview-grid">
+            <article className="account-overview-card account-overview-recent-order">
+              <div className="account-overview-card-heading"><div><span className="eyebrow">ORDERS &amp; AFTERCARE</span><h2>Recent order</h2></div><button type="button" className="account-overview-link" onClick={showOrders}>View all orders <ArrowRight size={14} /></button></div>
+              {ordersLoading ? <div className="account-overview-loading" role="status">Loading recent orders…</div> : ordersError ? <div className="account-overview-empty"><p>{ordersError}</p><button type="button" className="account-overview-link" onClick={() => { setOrdersLoading(true); setOrdersReload((value) => value + 1); }}>Try again <ArrowRight size={14} /></button></div> : activeOrder && activeOrderItem ? <div className="account-overview-order-body">
+                <div className="account-overview-order-image">{activeOrderProduct ? <Image src={activeOrderProduct.image} alt={activeOrderProduct.alt} fill sizes="150px" /> : <Package size={24} />}</div>
+                <div className="account-overview-order-copy"><div className="account-overview-order-meta"><span>{activeOrder.orderNumber}</span><small>{new Intl.DateTimeFormat("en-IN", { dateStyle: "medium" }).format(new Date(activeOrder.createdAt))}</small></div><h3>{activeOrderItem.name}</h3><p>Size {activeOrderItem.size} <span>·</span> Qty {activeOrderItem.quantity}</p><div className="account-overview-order-actions"><strong>{formatMoney(activeOrder.totalPaise)}</strong><span className={`account-order-pill ${activeOrder.status === "paid" ? "is-confirmed" : "is-test"}`}>{activeOrder.status === "test_paid" ? "Test payment" : activeOrder.status === "stock_review" ? "Being reviewed" : "Confirmed"}</span><button type="button" className="account-overview-invoice" onClick={() => downloadOrderReceipt(activeOrder)}>{activeOrder.status === "test_paid" ? "Test receipt" : "Bill / receipt"}</button></div></div>
+              </div> : <div className="account-overview-empty"><p>Your paid orders and their updates will appear here.</p><Link href="/jeans" className="account-overview-link">Explore the collection <ArrowRight size={14} /></Link></div>}
+            </article>
+
+            <article className="account-overview-card account-overview-address">
+              <div className="account-overview-card-heading"><div><span className="eyebrow">DELIVERY</span><h2>Delivery address</h2></div><button type="button" className="account-overview-link" onClick={() => setAccountView("addresses")}>{addresses.length ? "Manage addresses" : "Add address"} <ArrowRight size={14} /></button></div>
+              {!accountLoaded ? <div className="account-overview-loading" role="status">Loading saved address…</div> : primaryAddress ? <div className="account-overview-address-copy"><MapPin size={19} /><div><strong>{primaryAddress.label}</strong><p>{primaryAddress.line1}{primaryAddress.line2 ? `, ${primaryAddress.line2}` : ""}<br />{primaryAddress.city}, {primaryAddress.state} — {primaryAddress.pincode}</p>{primaryAddress.isDefault && <span className="account-default-label"><Check size={12} /> Default</span>}</div></div> : <div className="account-overview-empty"><p>No delivery address saved yet.</p><button type="button" className="account-overview-link" onClick={beginAddingAddress}>Add your first address <ArrowRight size={14} /></button></div>}
+            </article>
+
+            <article className="account-overview-card account-overview-profile">
+              <div className="account-overview-card-heading"><div><span className="eyebrow">YOUR PROFILE</span><h2>Personal contact</h2></div><button type="button" className="account-overview-link" onClick={() => setAccountView("details")}><Pencil size={13} /> Edit</button></div>
+              <dl className="account-overview-profile-list"><div><dt>Full name</dt><dd>{profileName || user.name}</dd></div><div><dt>Email address</dt><dd>{user.email}</dd></div><div><dt>Mobile number</dt><dd>{profilePhone || "Add a mobile number"}</dd></div></dl>
+            </article>
+
+            <article className="account-overview-card account-overview-wishlist">
+              <div className="account-overview-card-heading"><div><span className="eyebrow">SAVED FOR LATER</span><h2>My wishlist <small>({favorites.length})</small></h2></div><Link href="/saved" className="account-overview-link">View wishlist <ArrowRight size={14} /></Link></div>
+              {favoriteProducts.length ? <Link href="/saved" className="account-wishlist-preview" aria-label={`View ${favorites.length} saved items`}>
+                {favoriteProducts.map((product) => <span className="account-wishlist-image" key={product.id}><Image src={product.image} alt={product.alt} fill sizes="120px" /></span>)}
+                <span className="account-wishlist-count"><strong>{favorites.length} saved {favorites.length === 1 ? "item" : "items"}</strong><small>Denim pieces you’ve saved.</small></span>
+              </Link> : <div className="account-overview-empty"><p>Your saved pieces will be waiting here.</p><Link href="/jeans" className="account-overview-link">Find a fit <ArrowRight size={14} /></Link></div>}
+            </article>
+          </div>
+        </section> : accountView === "addresses" && !accountLoaded ? <section className="account-view" aria-labelledby="account-addresses-heading">
           <div className="account-content-heading"><div><p className="eyebrow">DELIVERY DETAILS</p><h3 id="account-addresses-heading">Saved addresses</h3><p>Your saved delivery locations.</p></div></div>
           <div className="account-page-message" role="status">{error ? "Your addresses couldn’t be loaded." : "Loading your saved addresses…"}</div>
           {error && <button type="button" className="button-light account-retry" onClick={() => setAccountReload((current) => current + 1)}>Try again</button>}
