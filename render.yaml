@@ -18,6 +18,8 @@ services:
         value: 0.0.0.0
       - key: FRONTEND_ORIGIN
         value: https://mybusiprod-kora-web.onrender.com
+      - key: GOOGLE_REDIRECT_URI
+        value: https://mybusiprod-kora-web.onrender.com/api/v1/auth/google/callback
       - key: MONGODB_URI
         sync: false
       - key: MONGODB_DATABASE
