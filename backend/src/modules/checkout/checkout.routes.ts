@@ -11,13 +11,16 @@ import {
   getMongoDatabase,
   isMongoConfigured,
   operationsProductsCollection,
+  operationsDiscountsCollection,
+  usersCollection,
   type CustomerOrderDocument,
   type DeliveryAddressDocument,
 } from "../../db/mongodb.js";
 import { getSessionUser } from "../auth/auth.session.js";
-import { createRazorpayTestOrder, fetchRazorpayTestPayment, getRazorpayTestKeyId, verifyRazorpayCheckoutSignature } from "../payments/razorpay.js";
+import { createRazorpayTestOrder, fetchRazorpayTestPayment, getRazorpayTestKeyId, hasRazorpayTestCredentials, verifyRazorpayCheckoutSignature } from "../payments/razorpay.js";
 
-const estimateSchema = z.object({ pincode: z.string().regex(/^\d{6}$/) });
+const couponCodeSchema = z.string().trim().toUpperCase().regex(/^[A-Z0-9_-]{2,40}$/);
+const estimateSchema = z.object({ pincode: z.string().regex(/^\d{6}$/), couponCode: couponCodeSchema.optional() });
 const addressSchema = z.object({
   label: z.enum(["Home", "Work", "Other"]).default("Other"),
   recipient: z.string().trim().min(2).max(80),
@@ -29,7 +32,7 @@ const addressSchema = z.object({
   pincode: z.string().trim().regex(/^\d{6}$/),
   landmark: z.string().trim().max(80).default(""),
 });
-const createOrderSchema = z.object({ address: addressSchema });
+const createOrderSchema = z.object({ address: addressSchema, couponCode: couponCodeSchema.optional() });
 const verifyPaymentSchema = z.object({
   orderId: z.string().regex(/^[a-f\d]{24}$/i),
   razorpayPaymentId: z.string().regex(/^pay_[A-Za-z0-9]+$/),
@@ -47,6 +50,10 @@ type CheckoutAmounts = {
   totalPaise: number;
   currency: "INR";
   previewOnly: boolean;
+  couponCode?: string;
+  couponPercentOff?: number;
+  discountPaise: number;
+  paymentMode: "razorpay_test" | "unavailable";
 };
 
 // Local catalog pricing keeps sandbox checkout usable before operations stock is set up.
@@ -72,7 +79,53 @@ function checkoutConfig() {
   return null;
 }
 
-async function priceBag(userId: ObjectId, pincode: string): Promise<CheckoutAmounts | { error: string; code: string; status: number }> {
+async function persistCheckoutAddress(userId: ObjectId, input: Omit<DeliveryAddressDocument, "id" | "isDefault">): Promise<DeliveryAddressDocument | null> {
+  const users = usersCollection(await getMongoDatabase());
+  const profile = await users.findOne({ _id: userId }, { projection: { addresses: 1 } });
+  if (!profile) return null;
+  const addresses = profile.addresses ?? [];
+  const normalize = (value: string) => value.trim().toLocaleLowerCase("en-IN");
+  const existingIndex = addresses.findIndex((saved) =>
+    saved.pincode === input.pincode &&
+    normalize(saved.line1) === normalize(input.line1) &&
+    normalize(saved.line2) === normalize(input.line2) &&
+    normalize(saved.city) === normalize(input.city) &&
+    normalize(saved.state) === normalize(input.state),
+  );
+  if (existingIndex >= 0) {
+    const updated = { ...addresses[existingIndex], ...input, id: addresses[existingIndex].id, isDefault: addresses[existingIndex].isDefault };
+    addresses[existingIndex] = updated;
+    await users.updateOne({ _id: userId }, { $set: { addresses, updatedAt: new Date() } });
+    return updated;
+  }
+  if (addresses.length >= 10) return null;
+  const saved: DeliveryAddressDocument = { ...input, id: `checkout-${new ObjectId().toHexString()}`, isDefault: addresses.length === 0 };
+  await users.updateOne({ _id: userId }, { $set: { addresses: [...addresses, saved], updatedAt: new Date() } });
+  return saved;
+}
+
+const settledPaymentStatuses = ["captured", "test_captured", "demo_completed"] as const;
+type CouponResolution = { code: string; percentOff: number; previewOnly: boolean } | { error: string };
+
+async function resolveCoupon(db: Awaited<ReturnType<typeof getMongoDatabase>>, userId: ObjectId, code: string): Promise<CouponResolution> {
+  const discount = await operationsDiscountsCollection(db).findOne({ code });
+  if (!discount && code === "KORA20" && env.NODE_ENV !== "production") {
+    if (await customerOrdersCollection(db).findOne({ userId, couponCode: code, paymentStatus: { $in: [...settledPaymentStatuses] } }, { projection: { _id: 1 } })) return { error: "You’ve already used that coupon." };
+    return { code, percentOff: 20, previewOnly: true };
+  }
+  if (!discount || !discount.enabled) return { error: "That coupon code isn’t available." };
+  const now = new Date();
+  if (discount.startsAt && now < discount.startsAt) return { error: "That coupon isn’t active yet." };
+  if (discount.endsAt && now > discount.endsAt) return { error: "That coupon has expired." };
+  const orders = customerOrdersCollection(db);
+  const settledFilter = { paymentStatus: { $in: [...settledPaymentStatuses] } };
+  if (discount.firstOrderOnly && await orders.countDocuments({ userId, ...settledFilter })) return { error: "That coupon is for your first completed order." };
+  if (discount.oncePerCustomer && await orders.findOne({ userId, couponCode: code, ...settledFilter }, { projection: { _id: 1 } })) return { error: "You’ve already used that coupon." };
+  if (discount.maxRedemptions !== null && await orders.countDocuments({ couponCode: code, ...settledFilter }) >= discount.maxRedemptions) return { error: "That coupon has reached its redemption limit." };
+  return { code, percentOff: discount.percentOff, previewOnly: false };
+}
+
+async function priceBag(userId: ObjectId, pincode: string, couponCode?: string): Promise<CheckoutAmounts | { error: string; code: string; status: number }> {
   const config = checkoutConfig();
   if (!isMongoConfigured() || !config) return { error: "Checkout isn’t configured yet. Please check back soon.", code: "CHECKOUT_NOT_READY", status: 503 };
   const prefixes = config.coverage.split(",").map((prefix) => prefix.trim()).filter(Boolean);
@@ -107,11 +160,22 @@ async function priceBag(userId: ObjectId, pincode: string): Promise<CheckoutAmou
   }
   if (items.some((item) => !Number.isSafeInteger(item.unitPricePaise) || item.unitPricePaise <= 0)) return { error: "A pair in your bag needs a new price. Please update your bag.", code: "INVALID_PRICE", status: 400 };
   const subtotal = items.reduce((sum, item) => sum + BigInt(item.unitPricePaise) * BigInt(item.quantity), 0n);
-  const taxable = subtotal + (config.taxShipping === "true" ? BigInt(config.shipping) : 0n);
+  let coupon: Extract<CouponResolution, { code: string }> | undefined;
+  if (couponCode) {
+    const resolution = await resolveCoupon(db, userId, couponCode);
+    if ("error" in resolution) return { error: resolution.error, code: "COUPON_INVALID", status: 400 };
+    coupon = resolution;
+  }
+  const discount = coupon ? (subtotal * BigInt(coupon.percentOff) + 50n) / 100n : 0n;
+  const discountedSubtotal = subtotal - discount;
+  const taxable = discountedSubtotal + (config.taxShipping === "true" ? BigInt(config.shipping) : 0n);
   const divisor = config.mode === "inclusive" ? BigInt(10000 + config.rate) : 10000n;
   const tax = (taxable * BigInt(config.rate) + divisor / 2n) / divisor;
-  const total = subtotal + BigInt(config.shipping) + (config.mode === "exclusive" ? tax : 0n);
-  if ([subtotal, tax, total].some((value) => value > BigInt(Number.MAX_SAFE_INTEGER))) return { error: "Please update your bag before continuing.", code: "INVALID_TOTAL", status: 400 };
+  const total = discountedSubtotal + BigInt(config.shipping) + (config.mode === "exclusive" ? tax : 0n);
+  if ([subtotal, discount, tax, total].some((value) => value > BigInt(Number.MAX_SAFE_INTEGER))) return { error: "Please update your bag before continuing.", code: "INVALID_TOTAL", status: 400 };
+  // Never create a pretend order when payment credentials are missing. Estimates
+  // remain available for preview, while order creation is disabled everywhere.
+  const paymentMode = hasRazorpayTestCredentials() ? "razorpay_test" : "unavailable";
   return {
     items,
     subtotalPaise: Number(subtotal),
@@ -120,7 +184,10 @@ async function priceBag(userId: ObjectId, pincode: string): Promise<CheckoutAmou
     taxIncluded: config.mode === "inclusive",
     totalPaise: Number(total),
     currency: "INR",
-    previewOnly: config.previewOnly || usedCatalogPreview,
+    previewOnly: config.previewOnly || usedCatalogPreview || Boolean(coupon?.previewOnly) || paymentMode !== "razorpay_test",
+    ...(coupon ? { couponCode: coupon.code, couponPercentOff: coupon.percentOff } : {}),
+    discountPaise: Number(discount),
+    paymentMode,
   };
 }
 
@@ -134,7 +201,7 @@ function publicOrder(order: CustomerOrderDocument) {
     orderNumber: order.orderNumber,
     status: order.status,
     paymentStatus: order.paymentStatus,
-    paymentMode: "test" as const,
+    paymentMode: order.paymentProvider === "demo" ? "demo" as const : "test" as const,
     items: order.items,
     address: order.address,
     subtotalPaise: order.subtotalPaise,
@@ -142,6 +209,9 @@ function publicOrder(order: CustomerOrderDocument) {
     taxPaise: order.taxPaise,
     taxIncluded: order.taxIncluded,
     totalPaise: order.totalPaise,
+    couponCode: order.couponCode,
+    discountPaise: order.discountPaise ?? 0,
+    couponPercentOff: order.couponPercentOff,
     currency: order.currency,
     createdAt: order.createdAt.toISOString(),
   };
@@ -155,12 +225,28 @@ export const checkoutRoutes: FastifyPluginAsync = async (app) => {
     try {
       const user = await getSessionUser(request, reply);
       if (!user) return reply.code(401).send({ error: { code: "AUTH_REQUIRED", message: "Sign in to review your bag." } });
-      const amounts = await priceBag(user._id, input.data.pincode);
+      const amounts = await priceBag(user._id, input.data.pincode, input.data.couponCode);
       if (isCheckoutError(amounts)) return reply.code(amounts.status).send({ error: { code: amounts.code, message: amounts.error } });
       return { data: amounts };
     } catch (error) {
       app.log.error(error, "Checkout estimate failed");
       return reply.code(503).send({ error: { code: "CHECKOUT_UNAVAILABLE", message: "We couldn’t prepare your estimate. Please try again." } });
+    }
+  });
+
+  app.post("/checkout/address", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const input = addressSchema.safeParse(request.body);
+    if (!input.success) return reply.code(400).send({ error: { code: "INVALID_DELIVERY_ADDRESS", message: input.error.issues[0]?.message ?? "Enter a complete delivery address." } });
+    try {
+      const user = await getSessionUser(request, reply);
+      if (!user) return reply.code(401).send({ error: { code: "AUTH_REQUIRED", message: "Sign in to save a delivery address." } });
+      const address = await persistCheckoutAddress(user._id, input.data);
+      if (!address) return reply.code(409).send({ error: { code: "ADDRESS_LIMIT", message: "Your account already has 10 saved addresses. Remove one to save another." } });
+      return { data: { saved: true, address } };
+    } catch (error) {
+      app.log.error(error, "Checkout address save failed");
+      return reply.code(503).send({ error: { code: "ADDRESS_SAVE_UNAVAILABLE", message: "We couldn’t save this address to your account right now." } });
     }
   });
 
@@ -171,16 +257,27 @@ export const checkoutRoutes: FastifyPluginAsync = async (app) => {
     try {
       const user = await getSessionUser(request, reply);
       if (!user) return reply.code(401).send({ error: { code: "AUTH_REQUIRED", message: "Sign in to place your order." } });
-      const amounts = await priceBag(user._id, input.data.address.pincode);
+      const amounts = await priceBag(user._id, input.data.address.pincode, input.data.couponCode);
       if (isCheckoutError(amounts)) return reply.code(amounts.status).send({ error: { code: amounts.code, message: amounts.error } });
       if (!amounts.totalPaise) return reply.code(400).send({ error: { code: "INVALID_TOTAL", message: "Your order total must be greater than zero." } });
+      if (amounts.paymentMode === "unavailable") return reply.code(503).send({ error: { code: "PAYMENT_NOT_READY", message: "Payments are not configured. Razorpay test credentials are required for checkout." } });
 
       const database = await getMongoDatabase();
       const localId = new ObjectId();
       const orderNumber = `KOR-${localId.toHexString().slice(-10).toUpperCase()}`;
-      const providerOrder = await createRazorpayTestOrder(amounts.totalPaise, orderNumber);
       const now = new Date();
-      const address: DeliveryAddressDocument = { ...input.data.address, id: `checkout-${localId.toHexString()}`, isDefault: false };
+      let address: DeliveryAddressDocument = { ...input.data.address, id: `checkout-${localId.toHexString()}`, isDefault: false };
+      let addressBookSynced = false;
+      try {
+        const savedAddress = await persistCheckoutAddress(user._id, input.data.address);
+        if (savedAddress) {
+          address = savedAddress;
+          addressBookSynced = true;
+        }
+      } catch (addressError) {
+        app.log.warn(addressError, "Could not add checkout address to the saved address book");
+      }
+      const providerOrder = await createRazorpayTestOrder(amounts.totalPaise, orderNumber);
       const order: CustomerOrderDocument = {
         _id: localId,
         orderNumber,
@@ -191,17 +288,20 @@ export const checkoutRoutes: FastifyPluginAsync = async (app) => {
         razorpayOrderId: providerOrder.id,
         items: amounts.items,
         address,
+        addressBookSynced,
         subtotalPaise: amounts.subtotalPaise,
         shippingPaise: amounts.shippingPaise,
         taxPaise: amounts.taxPaise,
         taxIncluded: amounts.taxIncluded,
         totalPaise: amounts.totalPaise,
+        ...(amounts.couponCode ? { couponCode: amounts.couponCode, couponPercentOff: amounts.couponPercentOff } : {}),
+        discountPaise: amounts.discountPaise,
         currency: "INR",
         createdAt: now,
         updatedAt: now,
       };
       await customerOrdersCollection(database).insertOne(order);
-      return reply.code(201).send({ data: { orderId: localId.toHexString(), orderNumber, razorpayOrderId: providerOrder.id, amountPaise: amounts.totalPaise, currency: "INR", keyId: getRazorpayTestKeyId(), customer: { name: input.data.address.recipient, email: user.email, contact: input.data.address.phone } } });
+      return reply.code(201).send({ data: { mode: "razorpay_test", orderId: localId.toHexString(), orderNumber, razorpayOrderId: providerOrder.id, amountPaise: amounts.totalPaise, currency: "INR", keyId: getRazorpayTestKeyId(), customer: { name: input.data.address.recipient, email: user.email, contact: input.data.address.phone } } });
     } catch (error) {
       app.log.error(error, "Payment order creation failed");
       return reply.code(503).send({ error: { code: "PAYMENT_NOT_READY", message: "Payments aren’t ready yet. Please check the payment setup and try again." } });
@@ -221,9 +321,10 @@ export const checkoutRoutes: FastifyPluginAsync = async (app) => {
       const order = await orders.findOne({ _id: localOrderId, userId: user._id });
       if (!order) return reply.code(404).send({ error: { code: "ORDER_NOT_FOUND", message: "We couldn’t find this order." } });
       if (order.paymentStatus === "test_captured" || order.paymentStatus === "captured") return { data: { order: publicOrder(order) } };
-      if (order.status !== "pending_payment" || !verifyRazorpayCheckoutSignature(order.razorpayOrderId, input.data.razorpayPaymentId, input.data.razorpaySignature)) return reply.code(400).send({ error: { code: "PAYMENT_SIGNATURE_INVALID", message: "The payment could not be verified." } });
+      const providerOrderId = order.razorpayOrderId;
+      if (order.status !== "pending_payment" || !providerOrderId || !verifyRazorpayCheckoutSignature(providerOrderId, input.data.razorpayPaymentId, input.data.razorpaySignature)) return reply.code(400).send({ error: { code: "PAYMENT_SIGNATURE_INVALID", message: "The payment could not be verified." } });
       const payment = await fetchRazorpayTestPayment(input.data.razorpayPaymentId);
-      if (payment.order_id !== order.razorpayOrderId || payment.amount !== order.totalPaise || payment.currency !== order.currency || payment.status !== "captured") {
+      if (payment.order_id !== providerOrderId || payment.amount !== order.totalPaise || payment.currency !== order.currency || payment.status !== "captured") {
         return reply.code(409).send({ error: { code: "PAYMENT_PENDING", message: "Your payment is still being confirmed. Please refresh your orders in a moment." } });
       }
 
@@ -232,9 +333,10 @@ export const checkoutRoutes: FastifyPluginAsync = async (app) => {
         await session.withTransaction(async () => {
           const current = await orders.findOne({ _id: localOrderId, userId: user._id }, { session });
           if (!current) throw new Error("Order disappeared during payment confirmation.");
+          if (current.status === "cancelled") throw new Error("This order was cancelled before payment confirmation.");
           if (current.paymentStatus === "test_captured" || current.paymentStatus === "captured") return;
           // This adapter only accepts Razorpay test keys. Never decrement live inventory for a simulated payment.
-          await orders.updateOne({ _id: localOrderId, paymentStatus: "pending" }, { $set: { status: "test_paid", paymentStatus: "test_captured", razorpayPaymentId: payment.id, updatedAt: new Date() } }, { session });
+          await orders.updateOne({ _id: localOrderId, status: "pending_payment", paymentStatus: "pending" }, { $set: { status: "test_paid", paymentStatus: "test_captured", razorpayPaymentId: payment.id, updatedAt: new Date() } }, { session });
           await customerCartCollection(database).deleteMany({ userId: user._id }, { session });
         });
       } finally {
@@ -245,7 +347,7 @@ export const checkoutRoutes: FastifyPluginAsync = async (app) => {
       return { data: { order: publicOrder(confirmed), message: "This was a simulated test payment. No money was charged and no real order was placed." } };
     } catch (error) {
       app.log.error(error, "Payment verification failed");
-      return reply.code(503).send({ error: { code: "PAYMENT_VERIFY_UNAVAILABLE", message: "We couldn’t confirm your payment yet. Your order is saved; please check your order history shortly." } });
+      return reply.code(503).send({ error: { code: "PAYMENT_VERIFY_UNAVAILABLE", message: "We couldn’t confirm your payment yet. Your bag is still saved; check your order history shortly before trying again." } });
     }
   });
 
@@ -266,12 +368,55 @@ export const checkoutRoutes: FastifyPluginAsync = async (app) => {
     }
   });
 
+  app.post<{ Params: { orderId: string } }>("/checkout/orders/:orderId/cancel", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const params = z.object({ orderId: z.string().regex(/^[a-f\d]{24}$/i) }).safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: { code: "INVALID_ORDER", message: "That order could not be found." } });
+    try {
+      const user = await getSessionUser(request, reply);
+      if (!user) return reply.code(401).send({ error: { code: "AUTH_REQUIRED", message: "Sign in to cancel an order." } });
+      const orders = customerOrdersCollection(await getMongoDatabase());
+      const id = new ObjectId(params.data.orderId);
+      const existing = await orders.findOne({ _id: id, userId: user._id });
+      if (!existing) return reply.code(404).send({ error: { code: "ORDER_NOT_FOUND", message: "We couldn’t find this order." } });
+      if (existing.status === "cancelled") return { data: { order: publicOrder(existing) } };
+      if (!["pending_payment", "test_paid", "demo_order"].includes(existing.status)) return reply.code(409).send({ error: { code: "ORDER_NOT_CANCELLABLE", message: "This order can no longer be cancelled online. Please contact KORA support." } });
+      const result = await orders.updateOne(
+        { _id: id, userId: user._id, status: existing.status },
+        { $set: { status: "cancelled", updatedAt: new Date() } },
+      );
+      if (!result.modifiedCount) return reply.code(409).send({ error: { code: "ORDER_STATUS_CHANGED", message: "This order changed while we were processing the cancellation. Refresh your orders and try again." } });
+      const cancelled = await orders.findOne({ _id: id, userId: user._id });
+      if (!cancelled) return reply.code(404).send({ error: { code: "ORDER_NOT_FOUND", message: "We couldn’t find this order." } });
+      return { data: { order: publicOrder(cancelled) } };
+    } catch (error) {
+      app.log.error(error, "Order cancellation failed");
+      return reply.code(503).send({ error: { code: "CANCEL_UNAVAILABLE", message: "We couldn’t cancel this order right now. Please try again." } });
+    }
+  });
+
   app.get("/checkout/orders", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     try {
       const user = await getSessionUser(request, reply);
       if (!user) return reply.code(401).send({ error: { code: "AUTH_REQUIRED", message: "Sign in to view your orders." } });
-      const orders = await customerOrdersCollection(await getMongoDatabase()).find({ userId: user._id }).sort({ createdAt: -1 }).limit(50).toArray();
+      const collection = customerOrdersCollection(await getMongoDatabase());
+      // A Razorpay order is only a payment attempt until verification succeeds.
+      // Keep pending/failed attempts out of the customer's placed order history.
+      const orders = await collection.find({ userId: user._id, status: { $in: ["test_paid", "paid", "stock_review"] } }).sort({ createdAt: -1 }).limit(50).toArray();
+      for (const order of orders) {
+        if (order.addressBookSynced) continue;
+        try {
+          const savedAddress = await persistCheckoutAddress(user._id, order.address);
+          if (savedAddress) {
+            await collection.updateOne({ _id: order._id, userId: user._id, addressBookSynced: { $ne: true } }, { $set: { address: savedAddress, addressBookSynced: true } });
+            order.address = savedAddress;
+            order.addressBookSynced = true;
+          }
+        } catch (addressError) {
+          app.log.warn(addressError, "Could not sync an order address to the saved address book");
+        }
+      }
       return { data: { orders: orders.map(publicOrder) } };
     } catch (error) {
       app.log.error(error, "Order history load failed");

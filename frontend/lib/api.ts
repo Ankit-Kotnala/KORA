@@ -244,15 +244,19 @@ export type CheckoutEstimate = {
   totalPaise: number;
   currency: "INR";
   previewOnly?: boolean;
+  couponCode?: string;
+  couponPercentOff?: number;
+  discountPaise: number;
+  paymentMode: "razorpay_test" | "unavailable";
 };
 
 export type CheckoutAddress = Omit<DeliveryAddress, "id" | "isDefault">;
 export type CheckoutOrder = {
   id: string;
   orderNumber: string;
-  status: "pending_payment" | "test_paid" | "paid" | "payment_failed" | "stock_review";
-  paymentStatus: "pending" | "test_captured" | "captured" | "failed";
-  paymentMode: "test";
+  status: "pending_payment" | "test_paid" | "demo_order" | "paid" | "payment_failed" | "stock_review" | "cancelled";
+  paymentStatus: "pending" | "test_captured" | "demo_completed" | "captured" | "failed" | "not_applicable";
+  paymentMode: "test" | "demo";
   items: CheckoutEstimate["items"];
   address: DeliveryAddress;
   subtotalPaise: number;
@@ -260,11 +264,15 @@ export type CheckoutOrder = {
   taxPaise: number;
   taxIncluded: boolean;
   totalPaise: number;
+  couponCode?: string;
+  discountPaise: number;
+  couponPercentOff?: number;
   currency: "INR";
   createdAt: string;
 };
 
 export type RazorpayCheckoutOrder = {
+  mode: "razorpay_test";
   orderId: string;
   orderNumber: string;
   razorpayOrderId: string;
@@ -274,12 +282,18 @@ export type RazorpayCheckoutOrder = {
   customer: { name: string; email: string; contact: string };
 };
 
-export function getCheckoutEstimate(pincode: string) {
-  return requestAuth<CheckoutEstimate>("/api/v1/checkout/estimate", { method: "POST", body: JSON.stringify({ pincode }) });
+export type CheckoutStartResult = RazorpayCheckoutOrder;
+
+export function getCheckoutEstimate(pincode: string, couponCode?: string) {
+  return requestAuth<CheckoutEstimate>("/api/v1/checkout/estimate", { method: "POST", body: JSON.stringify({ pincode, ...(couponCode ? { couponCode } : {}) }) });
 }
 
-export function createCheckoutOrder(address: CheckoutAddress) {
-  return requestAuth<RazorpayCheckoutOrder>("/api/v1/checkout/orders", { method: "POST", body: JSON.stringify({ address }) });
+export function saveCheckoutAddress(address: CheckoutAddress) {
+  return requestAuth<{ saved: boolean; address: DeliveryAddress }>("/api/v1/checkout/address", { method: "POST", body: JSON.stringify(address) });
+}
+
+export function createCheckoutOrder(address: CheckoutAddress, couponCode?: string) {
+  return requestAuth<CheckoutStartResult>("/api/v1/checkout/orders", { method: "POST", body: JSON.stringify({ address, ...(couponCode ? { couponCode } : {}) }) });
 }
 
 export function verifyCheckoutPayment(input: { orderId: string; razorpayPaymentId: string; razorpaySignature: string }) {
@@ -292,6 +306,10 @@ export function markCheckoutPaymentFailed(orderId: string) {
 
 export function getAccountOrders() {
   return requestAuth<{ orders: CheckoutOrder[] }>("/api/v1/checkout/orders", { method: "GET" });
+}
+
+export function cancelAccountOrder(orderId: string) {
+  return requestAuth<{ order: CheckoutOrder }>(`/api/v1/checkout/orders/${encodeURIComponent(orderId)}/cancel`, { method: "POST" });
 }
 
 export type OperationsProduct = {

@@ -7,7 +7,7 @@ import { ArrowRight, Check, LockKeyhole } from "lucide-react";
 
 import { useAuth } from "@/components/auth-context";
 import { useStore } from "@/components/store-context";
-import { createCheckoutOrder, getCheckoutEstimate, markCheckoutPaymentFailed, verifyCheckoutPayment, type CheckoutAddress, type CheckoutEstimate, type RazorpayCheckoutOrder } from "@/lib/api";
+import { createCheckoutOrder, getCheckoutEstimate, markCheckoutPaymentFailed, saveCheckoutAddress, verifyCheckoutPayment, type CheckoutAddress, type CheckoutEstimate } from "@/lib/api";
 
 const money = (paise: number) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(paise / 100);
 const RAZORPAY_SCRIPT = "https://checkout.razorpay.com/v1/checkout.js";
@@ -49,6 +49,11 @@ export default function CheckoutPage() {
   const [paymentBusy, setPaymentBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [couponInput, setCouponInput] = useState("");
+  const [appliedCoupon, setAppliedCoupon] = useState("");
+  const [couponBusy, setCouponBusy] = useState(false);
+  const [couponError, setCouponError] = useState<string | null>(null);
+  const [paymentError, setPaymentError] = useState<string | null>(null);
   const [completedOrder, setCompletedOrder] = useState<{ orderNumber: string; message?: string } | null>(null);
   const bag = JSON.stringify(cart.map((line) => [line.product.id, line.size, line.quantity]));
   const currentEstimate = estimate && estimate.pincode === address.pincode && estimate.bag === bag ? estimate.value : null;
@@ -57,6 +62,7 @@ export default function CheckoutPage() {
     setAddress((current) => ({ ...current, [key]: value }));
     setEstimate(null);
     setNotice(null);
+    setPaymentError(null);
   }
 
   async function loadRazorpay() {
@@ -85,26 +91,45 @@ export default function CheckoutPage() {
     event.preventDefault();
     setLoading(true); setError(null); setEstimate(null); setNotice(null);
     try {
-      const value = await getCheckoutEstimate(address.pincode);
+      let addressSaved = true;
+      try { await saveCheckoutAddress(address); } catch { addressSaved = false; }
+      const value = await getCheckoutEstimate(address.pincode, appliedCoupon || undefined);
       setEstimate({ value, pincode: address.pincode, bag });
-      setNotice("Delivery and order total confirmed for this PIN code.");
+      setNotice(addressSaved ? "Delivery and order total confirmed. This address is saved to your KORA account." : "Delivery and order total confirmed, but the address could not be saved. You can add it from Account → Addresses.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "We couldn’t prepare your estimate.");
     } finally { setLoading(false); }
   }
 
+  async function applyCoupon(code: string) {
+    const normalizedCode = code.trim().toUpperCase();
+    setCouponBusy(true); setCouponError(null); setError(null); setNotice(null);
+    try {
+      const value = await getCheckoutEstimate(address.pincode, normalizedCode || undefined);
+      setAppliedCoupon(normalizedCode);
+      setCouponInput(normalizedCode);
+      setEstimate({ value, pincode: address.pincode, bag });
+      setNotice(normalizedCode ? `${normalizedCode} applied to your order.` : "Coupon removed.");
+    } catch (caught) {
+      setCouponError(caught instanceof Error ? caught.message : "We couldn’t check that coupon.");
+    } finally { setCouponBusy(false); }
+  }
+
   async function placeOrder() {
-    setPaymentBusy(true); setError(null); setNotice(null);
+    setPaymentBusy(true); setPaymentError(null); setNotice(null);
     try {
       if (!currentEstimate) throw new Error("Check your delivery PIN code and estimate before paying.");
-      if (!await loadRazorpay() || !window.Razorpay) throw new Error("Razorpay checkout couldn’t load. Check your connection and try again.");
+      if (currentEstimate.paymentMode === "unavailable") throw new Error("Payments aren’t configured on this environment yet.");
+      if (currentEstimate.paymentMode === "razorpay_test" && (!await loadRazorpay() || !window.Razorpay)) throw new Error("Razorpay checkout couldn’t load. Check your connection and try again.");
       const checkoutAddress = { ...address, recipient: address.recipient || user?.name || "", phone: address.phone || user?.phone || "" };
-      const created: RazorpayCheckoutOrder = await createCheckoutOrder(checkoutAddress);
+      const created = await createCheckoutOrder(checkoutAddress, appliedCoupon || undefined);
       if (created.amountPaise !== currentEstimate.totalPaise) {
         setEstimate(null);
         throw new Error("Your bag total has changed. Check delivery and the updated total before paying.");
       }
-      const checkout = new window.Razorpay({
+      const Razorpay = window.Razorpay;
+      if (!Razorpay) throw new Error("Razorpay checkout couldn’t load. Check your connection and try again.");
+      const checkout = new Razorpay({
         key: created.keyId,
         amount: created.amountPaise,
         currency: created.currency,
@@ -121,19 +146,19 @@ export default function CheckoutPage() {
             setEstimate(null);
             retryStore();
           } catch (caught) {
-            setError(caught instanceof Error ? caught.message : "Payment was received, but we couldn’t confirm it yet. Check your orders shortly.");
+            setPaymentError(caught instanceof Error ? caught.message : "Payment was received, but we couldn’t confirm it yet. Check your orders shortly.");
           } finally { setPaymentBusy(false); }
         },
         modal: { ondismiss: () => setPaymentBusy(false) },
       });
       checkout.on("payment.failed", (failure) => {
         void markCheckoutPaymentFailed(created.orderId).catch(() => undefined);
-        setError(failure.error?.description || "Payment didn’t go through. Your bag is still saved; please try again.");
+        setPaymentError(failure.error?.description || "Payment didn’t go through. Your bag is still saved; please try again.");
         setPaymentBusy(false);
       });
       checkout.open();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "We couldn’t start checkout. Please try again.");
+      setPaymentError(caught instanceof Error ? caught.message : "We couldn’t start checkout. Please try again.");
       setPaymentBusy(false);
     }
   }
@@ -163,12 +188,14 @@ export default function CheckoutPage() {
       </section>
       <section className="checkout-card"><h2>Your order</h2>
         <div className="checkout-lines">{cart.map((line) => <div className="checkout-product-line" key={`${line.product.id}-${line.size}`}><div className="checkout-product-image"><Image src={line.product.image} alt={line.product.alt} fill sizes="88px" /></div><div className="checkout-product-copy"><span>{line.product.name}<small>Size {line.size} · Qty {line.quantity}</small></span><strong>{money(Math.round(line.product.price * 100) * line.quantity)}</strong></div></div>)}</div>
+        <div className="checkout-coupon"><label htmlFor="checkout-coupon">Coupon code</label><div><input id="checkout-coupon" autoComplete="off" maxLength={40} placeholder="Enter a code" value={couponInput} onChange={(event) => { setCouponInput(event.currentTarget.value.toUpperCase()); setCouponError(null); }} /><button type="button" className="button-light" disabled={couponBusy || !/^\d{6}$/.test(address.pincode) || !couponInput.trim()} onClick={() => void applyCoupon(couponInput)}>{couponBusy ? "Checking…" : "Apply"}</button>{currentEstimate?.couponCode && <button type="button" className="text-link" disabled={couponBusy} onClick={() => void applyCoupon("")}>Remove</button>}</div>{couponError && <p className="form-error" role="alert">{couponError}</p>}{!/^\d{6}$/.test(address.pincode) && <small>Enter your delivery PIN code before applying a coupon.</small>}</div>
         {!currentEstimate ? <p className="checkout-summary-prompt">Check your PIN code to confirm delivery and see shipping and tax.</p> : <>
           {currentEstimate.previewOnly && <p className="checkout-preview-note" role="note">Local preview only: this estimate may use demo catalog pricing and does not confirm live stock, delivery coverage, shipping or tax. Complete store setup before accepting real orders.</p>}
-          <dl className="checkout-totals"><div><dt>Items</dt><dd>{money(currentEstimate.subtotalPaise)}</dd></div><div><dt>Shipping</dt><dd>{money(currentEstimate.shippingPaise)}</dd></div><div><dt>Tax {currentEstimate.taxIncluded ? "included" : "added"}</dt><dd>{money(currentEstimate.taxPaise)}</dd></div><div><dt>Total</dt><dd>{money(currentEstimate.totalPaise)}</dd></div></dl>
-          <button type="button" className="button-dark full-width checkout-pay-button" disabled={paymentBusy || !currentEstimate} onClick={() => void placeOrder()}>{paymentBusy ? "Opening secure checkout…" : `Pay ${money(currentEstimate.totalPaise)}`}<ArrowRight size={16} /></button>
-          <p className="checkout-secure-note"><LockKeyhole size={14} /> Secure payment powered by Razorpay</p>
-          <p className="checkout-test-note">Test mode: this payment is simulated. No money will be charged and no real order will be placed.</p>
+          <dl className="checkout-totals"><div><dt>Items</dt><dd>{money(currentEstimate.subtotalPaise)}</dd></div>{currentEstimate.couponCode && <div className="checkout-discount-line"><dt>Coupon {currentEstimate.couponCode} ({currentEstimate.couponPercentOff}% off)</dt><dd>−{money(currentEstimate.discountPaise)}</dd></div>}<div><dt>Shipping</dt><dd>{money(currentEstimate.shippingPaise)}</dd></div><div><dt>Tax {currentEstimate.taxIncluded ? "included" : "added"}</dt><dd>{money(currentEstimate.taxPaise)}</dd></div><div><dt>Total</dt><dd>{money(currentEstimate.totalPaise)}</dd></div></dl>
+          <button type="button" className="button-dark full-width checkout-pay-button" disabled={paymentBusy || currentEstimate.paymentMode === "unavailable"} onClick={() => void placeOrder()}>{paymentBusy ? "Opening secure checkout…" : currentEstimate.paymentMode === "unavailable" ? "Payments unavailable" : `Pay ${money(currentEstimate.totalPaise)}`}<ArrowRight size={16} /></button>
+          {paymentError && <p className="form-error checkout-payment-error" role="alert">{paymentError}</p>}
+          <p className="checkout-secure-note">{currentEstimate.paymentMode === "razorpay_test" ? <><LockKeyhole size={14} /> Razorpay test checkout · no real charge</> : "Configure Razorpay test credentials to enable checkout"}</p>
+          {currentEstimate.paymentMode === "unavailable" ? <p className="checkout-test-note">No order will be placed until payment is confirmed. Add Razorpay test credentials to enable sandbox checkout.</p> : <p className="checkout-test-note">Your bag stays saved until Razorpay confirms payment. Test payments are simulated and do not create a real purchase.</p>}
         </>}
       </section>
     </div>

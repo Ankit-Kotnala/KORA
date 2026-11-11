@@ -1,15 +1,18 @@
 "use client";
 
+import Image from "next/image";
 import { ArrowRight, Briefcase, Check, Home, MapPin, Package, Pencil, Phone, Plus, UserRound, X } from "lucide-react";
 import Link from "next/link";
 import { type FormEvent, useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth-context";
 import { useStore } from "@/components/store-context";
-import { getAccountOrders, getAccountProfile, logOut, updateAccountProfile, type CheckoutOrder, type DeliveryAddress } from "@/lib/api";
+import { cancelAccountOrder, getAccountOrders, getAccountProfile, logOut, updateAccountProfile, type CheckoutOrder, type DeliveryAddress } from "@/lib/api";
+import { downloadOrderReceipt } from "@/lib/order-receipt";
+import { storeProducts } from "@/lib/store-data";
 
 type AddressDraft = Omit<DeliveryAddress, "id">;
-type AccountView = "details" | "addresses" | "orders";
+type AccountView = "overview" | "details" | "addresses" | "orders";
 
 const emptyAddress: AddressDraft = {
   recipient: "",
@@ -26,14 +29,14 @@ const emptyAddress: AddressDraft = {
 
 export default function AccountPage() {
   const { user, setUser, authLoading, openAuthDialog } = useAuth();
-  const { showToast } = useStore();
+  const { showToast, favorites } = useStore();
   const [accountLoaded, setAccountLoaded] = useState(false);
   const [accountReload, setAccountReload] = useState(0);
   const [accountSaving, setAccountSaving] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [profileName, setProfileName] = useState(user?.name ?? "");
   const [profilePhone, setProfilePhone] = useState(user?.phone ?? "");
-  const [accountView, setAccountView] = useState<AccountView>("details");
+  const [accountView, setAccountView] = useState<AccountView>("overview");
   const [editingProfile, setEditingProfile] = useState(false);
   const [addresses, setAddresses] = useState<DeliveryAddress[]>([]);
   const [showAddressTypePicker, setShowAddressTypePicker] = useState(false);
@@ -43,9 +46,12 @@ export default function AccountPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [orders, setOrders] = useState<CheckoutOrder[]>([]);
-  const [ordersLoading, setOrdersLoading] = useState(false);
+  const [ordersLoading, setOrdersLoading] = useState(true);
   const [ordersError, setOrdersError] = useState<string | null>(null);
   const [ordersReload, setOrdersReload] = useState(0);
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
+  const [confirmCancelOrderId, setConfirmCancelOrderId] = useState<string | null>(null);
+  const [orderActionError, setOrderActionError] = useState<string | null>(null);
   const userId = user?.id;
 
   useEffect(() => {
@@ -66,10 +72,14 @@ export default function AccountPage() {
   }, [authLoading, userId, accountReload, setUser]);
 
   useEffect(() => {
-    if (authLoading || !userId || accountView !== "orders") return;
+    if (authLoading || !userId || (accountView !== "orders" && accountView !== "overview")) return;
     let active = true;
     getAccountOrders().then((result) => {
-      if (active) { setOrders(result.orders); setOrdersError(null); }
+      if (active) {
+        setOrders(result.orders);
+        setOrdersError(null);
+        void getAccountProfile().then((profile) => { if (active) setAddresses(profile.addresses); }).catch(() => undefined);
+      }
     }).catch((loadError) => {
       if (active) setOrdersError(loadError instanceof Error ? loadError.message : "We couldn’t load your orders.");
     }).finally(() => { if (active) setOrdersLoading(false); });
@@ -79,6 +89,21 @@ export default function AccountPage() {
   function showOrders() {
     setOrdersLoading(true);
     setAccountView("orders");
+  }
+
+  async function cancelOrder(order: CheckoutOrder) {
+    setCancellingOrderId(order.id);
+    setOrderActionError(null);
+    try {
+      const result = await cancelAccountOrder(order.id);
+      setOrders((current) => current.map((item) => item.id === order.id ? result.order : item));
+      setConfirmCancelOrderId(null);
+      setNotice(`Order ${order.orderNumber} was cancelled.`);
+    } catch (cancelError) {
+      setOrderActionError(cancelError instanceof Error ? cancelError.message : "We couldn’t cancel this order. Please try again.");
+    } finally {
+      setCancellingOrderId(null);
+    }
   }
 
   async function signOut() {
@@ -185,6 +210,8 @@ export default function AccountPage() {
   }
 
   const initials = (profileName.trim().split(/\s+/).map((part) => part[0]).join("").slice(0, 2) || "K").toUpperCase();
+  const favoriteProducts = favorites.map((id) => storeProducts.find((product) => product.id === id)).filter((product) => product !== undefined).slice(0, 3);
+  const formatMoney = (paise: number) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(paise / 100);
 
   return <main className="account-page section-shell">
     <div className="account-page-heading">
@@ -268,7 +295,7 @@ export default function AccountPage() {
           </form>}
         </section> : <section className="account-view account-orders-view" aria-labelledby="account-orders-heading">
           <div className="account-content-heading"><div><p className="eyebrow">ORDERS &amp; AFTERCARE</p><h3 id="account-orders-heading">Your orders</h3><p>Purchases and the care around them, all in one place.</p></div></div>
-          {ordersLoading ? <div className="account-page-message" role="status">Loading your orders…</div> : ordersError ? <div className="account-page-message"><p>{ordersError}</p><button type="button" className="text-link" onClick={() => { setOrdersLoading(true); setOrdersReload((value) => value + 1); }}>Try again</button></div> : orders.length === 0 ? <div className="orders-empty-state"><span className="orders-coming-label">YOUR KORA / ORDERS</span><h4>Your first order will feel right at home.</h4><p>Once you place an order, its payment and delivery details will be kept here.</p><Link href="/jeans" className="button-dark">Explore the collection <ArrowRight size={15} /></Link></div> : <div className="customer-order-list">{orders.map((order) => <article className="customer-order-card" key={order.id}><header><div><span className="orders-coming-label">{order.orderNumber}</span><small>{new Intl.DateTimeFormat("en-IN", { dateStyle: "medium" }).format(new Date(order.createdAt))}</small></div><strong className={`customer-order-status status-${order.status}`}>{order.status === "test_paid" ? "Test payment · not a real order" : order.status === "paid" ? "Confirmed" : order.status === "stock_review" ? "Being reviewed" : order.status === "payment_failed" ? "Payment not completed" : "Payment pending"}</strong></header><div className="customer-order-items">{order.items.map((item) => <div key={`${item.productId}-${item.size}`}><span>{item.name}<small>Size {item.size} · Qty {item.quantity}</small></span><strong>{new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(item.unitPricePaise * item.quantity / 100)}</strong></div>)}</div><footer><span>Delivering to {order.address.recipient}, {order.address.city} · {order.address.pincode}</span><strong>{new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(order.totalPaise / 100)}</strong></footer></article>)}</div>}
+          {ordersLoading ? <div className="account-page-message" role="status">Loading your orders…</div> : ordersError ? <div className="account-page-message"><p>{ordersError}</p><button type="button" className="text-link" onClick={() => { setOrdersLoading(true); setOrdersReload((value) => value + 1); }}>Try again</button></div> : orders.length === 0 ? <div className="orders-empty-state"><span className="orders-coming-label">YOUR KORA / ORDERS</span><h4>Your first order will feel right at home.</h4><p>Completed payments appear here. Unpaid or failed payment attempts are not placed orders.</p><Link href="/jeans" className="button-dark">Explore the collection <ArrowRight size={15} /></Link></div> : <div className="customer-order-list">{orders.map((order) => <article className="customer-order-card" key={order.id}><header><div><span className="orders-coming-label">{order.orderNumber}</span><small>{new Intl.DateTimeFormat("en-IN", { dateStyle: "medium" }).format(new Date(order.createdAt))}</small></div><strong className={`customer-order-status status-${order.status}`}>{order.status === "test_paid" ? "Test payment · not a real order" : order.status === "paid" ? "Confirmed" : "Being reviewed"}</strong></header><div className="customer-order-items">{order.items.map((item) => <div key={`${item.productId}-${item.size}`}><span>{item.name}<small>Size {item.size} · Qty {item.quantity}</small></span><strong>{new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(item.unitPricePaise * item.quantity / 100)}</strong></div>)}</div><footer><span>Delivering to {order.address.recipient}, {order.address.city} · {order.address.pincode}</span><strong>{new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(order.totalPaise / 100)}</strong></footer><div className="customer-order-actions"><button type="button" className="customer-order-receipt" onClick={() => downloadOrderReceipt(order)}>{order.status === "test_paid" ? "Download test receipt" : "Download bill / receipt"}</button>{order.status === "test_paid" && (confirmCancelOrderId === order.id ? <><p>Cancel this test order? No real purchase was made.</p><button className="customer-order-confirm" type="button" disabled={cancellingOrderId === order.id} onClick={() => void cancelOrder(order)}>{cancellingOrderId === order.id ? "Cancelling…" : "Confirm cancellation"}</button><button className="customer-order-keep" type="button" disabled={cancellingOrderId === order.id} onClick={() => { setConfirmCancelOrderId(null); setOrderActionError(null); }}>Keep order</button></> : <button className="customer-order-cancel-link" type="button" onClick={() => { setConfirmCancelOrderId(order.id); setOrderActionError(null); }}>Cancel test order</button>)}{orderActionError && confirmCancelOrderId === order.id && <p className="form-error" role="alert">{orderActionError}</p>}</div></article>)}</div>}
         </section>}
       </div>
     </div>}
