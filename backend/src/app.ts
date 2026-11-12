@@ -13,7 +13,21 @@ import { adminRoutes } from "./modules/admin/admin.routes.js";
 import { checkoutRoutes } from "./modules/checkout/checkout.routes.js";
 
 export function buildApp() {
-  const app = fastify({ logger: true });
+  const app = fastify({
+    logger: {
+      serializers: {
+        req(request) {
+          return {
+            method: request.method,
+            // OAuth codes and state arrive in the callback query string.
+            url: request.url.split("?")[0],
+            hostname: request.hostname,
+            remoteAddress: request.ip,
+          };
+        },
+      },
+    },
+  });
 
   app.register(cookie);
   app.register(helmet);

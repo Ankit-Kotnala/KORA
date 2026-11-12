@@ -1,0 +1,54 @@
+# Public preview deployment. Render's Free services sleep when idle and are
+# not suitable for live commerce; upgrade the services before a production launch.
+services:
+  - type: web
+    name: mybusiprod-kora-api
+    runtime: node
+    region: singapore
+    plan: free
+    rootDir: backend
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeployTrigger: off
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: FRONTEND_ORIGIN
+        value: https://mybusiprod-kora-web.onrender.com
+      - key: GOOGLE_REDIRECT_URI
+        value: https://mybusiprod-kora-web.onrender.com/api/v1/auth/google/callback
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DATABASE
+        value: KORA_STAGING
+      - key: SESSION_COOKIE_NAME
+        value: kora_session
+      - key: SESSION_TTL_DAYS
+        value: "30"
+      - key: COOKIE_SAME_SITE
+        value: lax
+
+  - type: web
+    name: mybusiprod-kora-web
+    runtime: node
+    region: singapore
+    plan: free
+    rootDir: frontend
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm run start
+    healthCheckPath: /
+    autoDeployTrigger: off
+    envVars:
+      - key: KORA_API_SERVER_URL
+        fromService:
+          type: web
+          name: mybusiprod-kora-api
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: NEXT_PUBLIC_API_URL
+        fromService:
+          type: web
+          name: mybusiprod-kora-web
+          envVarKey: RENDER_EXTERNAL_URL
